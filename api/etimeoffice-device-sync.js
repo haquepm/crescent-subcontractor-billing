@@ -56,7 +56,7 @@ export default async function handler(req, res) {
     if(providerError&&!rows.length)return res.status(502).json({error:"E-Timeoffice: "+String(providerError)});
     const [employees,assignments,existing]=await Promise.all([
       requestJson(SUPABASE_URL+"/rest/v1/regular_employees?select=id,employee_code,employee_name,is_active&is_active=eq.true",{headers:access.headers}),
-      requestJson(SUPABASE_URL+"/rest/v1/regular_employee_project_assignments?select=employee_id,project_id,effective_from,effective_to,is_active&is_active=eq.true&or=(effective_from.is.null,effective_from.lte."+date+")&or=(effective_to.is.null,effective_to.gte."+date+")",{headers:access.headers}),
+      requestJson(SUPABASE_URL+"/rest/v1/regular_employee_project_assignments?select=employee_id,project_id,effective_from,effective_to,is_active&is_active=eq.true&and=(or(effective_from.is.null,effective_from.lte."+date+"),or(effective_to.is.null,effective_to.gte."+date+"))",{headers:access.headers}),
       requestJson(SUPABASE_URL+"/rest/v1/etimeoffice_attendance_imports?select=id,employee_code,import_status&attendance_date=eq."+date,{headers:access.headers})
     ]);
     const byCode=new Map(); for(const e of employees){const k=String(e.employee_code||"").trim().toUpperCase();if(!byCode.has(k))byCode.set(k,[]);byCode.get(k).push(e);}
