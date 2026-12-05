@@ -912,8 +912,8 @@ async function recordMusterPayment(id){const m=musters.find(x=>x.id===id);const 
 
 async function renderETimeofficeReview(){
  if(!isHRUser&&!isSystemAdmin){$('view').innerHTML=header('E-Timeoffice Review','HR/Admin access only.');return}
- $('view').innerHTML=header('E-Timeoffice Attendance Review','Review imported daily punches. Approval here does not create attendance or change payroll.')+
- '<div class="panel"><div class="toolbar"><label>Date <input id="etimeReviewDate" type="date"></label><label>Status <select id="etimeReviewStatus"><option value="all">All statuses</option><option value="pending_review">Pending review</option><option value="unmatched_employee">Unmatched employee</option><option value="missing_project">Missing project</option><option value="duplicate_conflict">Assignment conflict</option><option value="reviewed">Approved / reviewed</option><option value="ignored">Ignored</option></select></label><button class="btn primary" id="etimeReviewLoad">Load Records</button></div><div class="notice">Check employee, project, date and punch times before approval. Approval records the HR decision only.</div><div id="etimeReviewSummary" class="muted">Loading…</div></div><div id="etimeReviewRows"></div>';
+ $('view').innerHTML=header('E-Timeoffice Attendance Review','Review imported punches, select attendance type and project activity, then approve to create the attendance entry.')+
+ '<div class="panel"><div class="toolbar"><label>Date <input id="etimeReviewDate" type="date"></label><label>Status <select id="etimeReviewStatus"><option value="all">All statuses</option><option value="pending_review">Pending review</option><option value="unmatched_employee">Unmatched employee</option><option value="missing_project">Missing project</option><option value="duplicate_conflict">Assignment conflict</option><option value="reviewed">Approved / reviewed</option><option value="ignored">Ignored</option></select></label><button class="btn primary" id="etimeReviewLoad">Load Records</button></div><div class="notice">Check employee, project, date and punch times. Select Full Day / Half Day and the activity code matching the employee’s nature of work. Approval creates the attendance entry; payroll is unchanged.</div><div id="etimeReviewSummary" class="muted">Loading…</div></div><div id="etimeReviewRows"></div>';
  $('etimeReviewLoad').onclick=loadETimeofficeReviewRows;await loadETimeofficeReviewRows();
 }
 async function loadETimeofficeReviewRows(){
@@ -924,7 +924,7 @@ async function loadETimeofficeReviewRows(){
  try{
   const response=await fetch('/api/etimeoffice-review?status='+encodeURIComponent(status)+(date?'&date='+encodeURIComponent(date):''),{headers:{Authorization:'Bearer '+token}});
   const result=await response.json();if(!response.ok)throw new Error(result.error||'Could not load records.');
-  const rows=result.rows||[];$('etimeReviewSummary').textContent=rows.length+' record(s) found. Attendance and payroll remain unchanged.';
+  const rows=result.rows||[];$('etimeReviewSummary').textContent=rows.length+' record(s) found. Approved records create attendance entries; payroll remains unchanged.';
   $('etimeReviewRows').innerHTML=rows.map(r=>{
    const labels={pending_review:'Pending review',unmatched_employee:'Unmatched employee',missing_project:'Missing project',duplicate_conflict:'Assignment conflict',reviewed:'Approved / reviewed',ignored:'Ignored'};
    let buttons='';
