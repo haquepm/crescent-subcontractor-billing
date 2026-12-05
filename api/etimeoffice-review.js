@@ -73,15 +73,14 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: "Invalid review request." });
     }
     if (decision === "reviewed") {
-      const attendanceType = String(body.attendance_type || "");
       const activityCodeId = String(body.activity_code_id || "");
-      if (!["full_day","half_day"].includes(attendanceType) || !/^[0-9a-f-]{36}$/i.test(activityCodeId)) {
-        return res.status(400).json({ error: "Select Full Day or Half Day and a valid project activity code." });
+      if (!/^[0-9a-f-]{36}$/i.test(activityCodeId)) {
+        return res.status(400).json({ error: "Select a valid project activity code." });
       }
       const result = await jsonFetch(SUPABASE_URL + "/rest/v1/rpc/approve_etimeoffice_attendance", {
         method: "POST",
         headers: { ...access.headers, "Content-Type": "application/json" },
-        body: JSON.stringify({ p_import_id: id, p_attendance_type: attendanceType, p_activity_code_id: activityCodeId, p_review_note: note, p_reviewed_by: access.user.id })
+        body: JSON.stringify({ p_import_id: id, p_attendance_type: null, p_activity_code_id: activityCodeId, p_review_note: note, p_reviewed_by: access.user.id })
       });
       return res.status(200).json({ ok: true, result, attendanceWritten: true, payrollChanged: false });
     }
