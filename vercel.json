@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [
+    {
+      "path": "/api/etimeoffice-daily-sync",
+      "schedule": "30 20 * * *"
+    }
+  ]
+}

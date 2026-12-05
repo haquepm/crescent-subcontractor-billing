@@ -1,0 +1,91 @@
+// HR-triggered E-Timeoffice device sync. Imports punches into staging only; attendance and payroll are not changed.
+const SUPABASE_URL = "https://iqltunrvlosxdxucibef.supabase.co";
+const PUBLIC_KEY = "sb_publishable_F6gwvkXDVWv7baPVOcOMmQ_iuB1iNwT";
+const EXCLUDED = new Set(["0001"]);
+
+async function requestJson(url, options = {}) {
+  const response = await fetch(url, options);
+  const body = await response.text();
+  let data = null;
+  try { data = body ? JSON.parse(body) : null; } catch {}
+  if (!response.ok) throw new Error("Request failed (" + response.status + ").");
+  return data;
+}
+async function authorize(req) {
+  const auth = req.headers.authorization || "";
+  if (!auth.startsWith("Bearer ")) return null;
+  const user = await requestJson(SUPABASE_URL + "/auth/v1/user", {
+    headers: { apikey: PUBLIC_KEY, Authorization: auth }
+  });
+  if (!user?.id) return null;
+  const secret = process.env.SUPABASE_SECRET_KEY;
+  if (!secret) throw new Error("Server database key is not configured.");
+  const headers = { apikey: secret, Authorization: "Bearer " + secret, Accept: "application/json" };
+  const [hr, profiles] = await Promise.all([
+    requestJson(SUPABASE_URL + "/rest/v1/regular_employee_hr_users?select=user_id&user_id=eq." + encodeURIComponent(user.id) + "&is_active=eq.true", { headers }),
+    requestJson(SUPABASE_URL + "/rest/v1/user_profiles?select=is_admin,is_active&user_id=eq." + encodeURIComponent(user.id), { headers })
+  ]);
+  if (!(hr || []).length && !(profiles || []).some(p => p.is_admin === true && p.is_active === true)) return null;
+  return { user, secret, headers };
+}
+function validDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(value + "T00:00:00Z");
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0,10) === value;
+}
+function dateForProvider(iso) { const [y,m,d] = iso.split("-"); return d + "/" + m + "/" + y; }
+function safe(v) { return v == null ? null : String(v); }
+export default async function handler(req, res) {
+  res.setHeader("Cache-Control", "no-store, max-age=0");
+  if (req.method !== "POST") { res.setHeader("Allow", "POST"); return res.status(405).json({error:"Method not allowed."}); }
+  try {
+    const access = await authorize(req);
+    if (!access) return res.status(403).json({error:"HR/Admin access required."});
+    const date = String(req.body?.date || "");
+    const today = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+    if (!validDate(date)) return res.status(400).json({error:"Choose a valid date."});
+    if (date > today) return res.status(400).json({error:"Future dates cannot be synchronised."});
+    const corporateId=process.env.ETIME_CORPORATE_ID, username=process.env.ETIME_API_USERNAME, password=process.env.ETIME_API_PASSWORD;
+    if (!corporateId || !username || !password) return res.status(500).json({error:"E-Timeoffice credentials are not configured on the server."});
+    const basic=Buffer.from(corporateId+":"+username+":"+password+":True","utf8").toString("base64");
+    const url=new URL("https://api.etimeoffice.com/api/DownloadInOutPunchData");
+    url.searchParams.set("Empcode","ALL"); url.searchParams.set("FromDate",dateForProvider(date)); url.searchParams.set("ToDate",dateForProvider(date));
+    const provider=await requestJson(url.toString(),{headers:{Authorization:"Basic "+basic,"Content-Type":"application/json",Accept:"application/json"}});
+    const rows=Array.isArray(provider?.InOutPunchData)?provider.InOutPunchData:[];
+    const providerError=provider?.Error||provider?.error||provider?.Message||provider?.message;
+    if(providerError&&!rows.length)return res.status(502).json({error:"E-Timeoffice: "+String(providerError)});
+    const [employees,assignments,existing]=await Promise.all([
+      requestJson(SUPABASE_URL+"/rest/v1/regular_employees?select=id,employee_code,employee_name,is_active&is_active=eq.true",{headers:access.headers}),
+      requestJson(SUPABASE_URL+"/rest/v1/regular_employee_project_assignments?select=employee_id,project_id,effective_from,effective_to,is_active&is_active=eq.true&and=(or(effective_from.is.null,effective_from.lte."+date+"),or(effective_to.is.null,effective_to.gte."+date+"))",{headers:access.headers}),
+      requestJson(SUPABASE_URL+"/rest/v1/etimeoffice_attendance_imports?select=id,employee_code,import_status&attendance_date=eq."+date,{headers:access.headers})
+    ]);
+    const byCode=new Map(); for(const e of employees){const k=String(e.employee_code||"").trim().toUpperCase();if(!byCode.has(k))byCode.set(k,[]);byCode.get(k).push(e);}
+    const byEmployee=new Map();for(const a of assignments){if(!byEmployee.has(a.employee_id))byEmployee.set(a.employee_id,[]);byEmployee.get(a.employee_id).push(a);}
+    const existingByCode=new Map((existing||[]).map(x=>[String(x.employee_code).trim().toUpperCase(),x]));
+    let inserted=0, refreshed=0, protectedRows=0, excludedAdministrators=0, unmatchedEmployees=0, missingProject=0, assignmentConflicts=0;
+    for(const punch of rows){
+      const code=String(punch.Empcode||"").trim();if(!code)continue;
+      if(EXCLUDED.has(code.toUpperCase())){excludedAdministrators++;continue;}
+      const matches=byCode.get(code.toUpperCase())||[], employee=matches.length===1?matches[0]:null;
+      const empAssignments=employee?(byEmployee.get(employee.id)||[]):[], assignment=empAssignments.length===1?empAssignments[0]:null;
+      let status="pending_review";
+      if(matches.length!==1){status="unmatched_employee";unmatchedEmployees++;}
+      else if(empAssignments.length===0){status="missing_project";missingProject++;}
+      else if(empAssignments.length>1){status="duplicate_conflict";assignmentConflicts++;}
+      const payload={attendance_date:date,employee_code:code,employee_name:safe(punch.Name),employee_id:employee?.id||null,project_id:assignment?.project_id||null,in_time:safe(punch.INTime),out_time:safe(punch.OUTTime),work_time:safe(punch.WorkTime),overtime:safe(punch.OverTime),provider_status:safe(punch.Status),provider_remark:safe(punch.Remark),raw_payload:punch,import_status:status,import_source:"etimeoffice"};
+      const prior=existingByCode.get(code.toUpperCase());
+      if(prior && ["reviewed","ignored"].includes(prior.import_status)){protectedRows++;continue;}
+      if(prior){
+        await requestJson(SUPABASE_URL+"/rest/v1/etimeoffice_attendance_imports?id=eq."+encodeURIComponent(prior.id)+"&import_status=in.(pending_review,unmatched_employee,missing_project,duplicate_conflict)",{method:"PATCH",headers:{...access.headers,"Content-Type":"application/json",Prefer:"return=minimal"},body:JSON.stringify(payload)});
+        refreshed++;
+      } else {
+        await requestJson(SUPABASE_URL+"/rest/v1/etimeoffice_attendance_imports",{method:"POST",headers:{...access.headers,"Content-Type":"application/json",Prefer:"return=minimal"},body:JSON.stringify(payload)});
+        inserted++;
+      }
+    }
+    return res.status(200).json({ok:true,date,providerRecords:rows.length,excludedAdministrators,newlyStaged:inserted,refreshedPending:refreshed,protectedReviewedOrIgnored:protectedRows,unmatchedEmployees,missingProject,assignmentConflicts,attendanceWritten:false,payrollChanged:false});
+  } catch(error) {
+    console.error("E-Timeoffice manual sync failed:",error?.message||"unknown error");
+    return res.status(500).json({error:error?.message||"Device sync failed. Check server logs."});
+  }
+}
