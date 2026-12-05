@@ -333,7 +333,10 @@ async function testEtimeofficePunches(attendanceDate){
   if(!response.ok)throw new Error(result.error||'The E-Timeoffice test failed.');
   const rows=result.punches||[];
   $('modalBody').innerHTML='<div class="notice"><b>API connection successful.</b><br>Employee: TEST001 · Date: '+esc(result.attendanceDate)+' · Punch records: '+Number(result.count||0)+'</div>'+
-   (rows.length?'<div class="tablewrap"><table><thead><tr><th>Employee</th><th>Employee Code</th><th>Punch Date & Time</th><th>IN/OUT Flag</th><th>Machine ID</th></tr></thead><tbody>'+rows.map(p=>'<tr><td>'+esc(p.name)+'</td><td>'+esc(p.employeeCode)+'</td><td>'+esc(p.punchDate)+'</td><td>'+esc(p.flag)+'</td><td>'+esc(p.machineId)+'</td></tr>').join('')+'</tbody></table></div>':'<p class="empty">The API connection succeeded, but no punch records were returned for TEST001 on this date.</p>')+
+   '<h3>Daily IN/OUT Summary</h3>'+
+   ((result.dailySummary||[]).length?'<div class="tablewrap"><table><thead><tr><th>Employee</th><th>Code</th><th>IN</th><th>OUT</th><th>Work Time</th><th>OT</th><th>Status</th></tr></thead><tbody>'+result.dailySummary.map(p=>'<tr><td>'+esc(p.name)+'</td><td>'+esc(p.employeeCode)+'</td><td>'+esc(p.inTime||'—')+'</td><td>'+esc(p.outTime||'—')+'</td><td>'+esc(p.workTime||'—')+'</td><td>'+esc(p.overTime||'—')+'</td><td>'+esc(p.status||'—')+'</td></tr>').join('')+'</tbody></table></div>':'<p class="empty">No daily IN/OUT summary was returned.</p>')+
+   '<h3>Raw Face Punches</h3>'+
+   (rows.length?'<div class="tablewrap"><table><thead><tr><th>Employee</th><th>Employee Code</th><th>Punch Date & Time</th><th>IN/OUT Flag</th><th>Machine ID</th></tr></thead><tbody>'+rows.map(p=>'<tr><td>'+esc(p.name)+'</td><td>'+esc(p.employeeCode)+'</td><td>'+esc(p.punchDate)+'</td><td>'+esc(p.flag||'—')+'</td><td>'+esc(p.machineId||'—')+'</td></tr>').join('')+'</tbody></table></div>':'<p class="empty">No raw punch records returned.</p>')+
    '<div class="notice">Read-only test: no attendance or muster records were changed.</div><div class="actions"><button class="btn primary" onclick="closeModal()">Close</button></div>';
  }catch(error){
   $('modalBody').innerHTML='<div class="message show error">'+esc(error.message||String(error))+'</div><div class="actions"><button class="btn" onclick="closeModal()">Close</button></div>';
