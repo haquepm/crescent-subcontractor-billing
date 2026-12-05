@@ -928,21 +928,27 @@ async function loadETimeofficeReviewRows(){
   $('etimeReviewRows').innerHTML=rows.map(r=>{
    const labels={pending_review:'Pending review',unmatched_employee:'Unmatched employee',missing_project:'Missing project',duplicate_conflict:'Assignment conflict',reviewed:'Approved / reviewed',ignored:'Ignored'};
    let buttons='';
-   if(['pending_review','unmatched_employee','missing_project','duplicate_conflict'].includes(r.import_status)){
-    buttons='<div class="actions"><button class="btn primary" onclick="decideETimeofficeImport(\''+r.id+'\',\'reviewed\')">Approve for next step</button><button class="btn orange" onclick="decideETimeofficeImport(\''+r.id+'\',\'ignored\')">Ignore</button></div>';
+   if(r.import_status==='pending_review'){
+    const options=(r.activity_options||[]).map(a=>'<option value="'+a.id+'" '+(a.id===r.suggested_activity_code_id?'selected':'')+'>'+esc(a.activity_code+' · '+a.activity_name)+'</option>').join('');
+    buttons='<div class="formgrid" style="margin-top:16px"><div class="field"><label>Attendance *</label><select id="etimeType_'+r.id+'"><option value="full_day">Full Day</option><option value="half_day">Half Day</option></select></div><div class="field"><label>Nature of Work</label><input value="'+esc(r.nature_of_work||'Not maintained in employee master')+'" disabled></div><div class="field"><label>Project Activity Code *</label><select id="etimeActivity_'+r.id+'"><option value="">Select activity code</option>'+options+'</select></div></div><div class="actions"><button class="btn primary" onclick="decideETimeofficeImport(\''+r.id+'\',\'reviewed\')">Approve & Create Attendance</button><button class="btn orange" onclick="decideETimeofficeImport(\''+r.id+'\',\'ignored\')">Ignore</button></div>';
+   } else if(['unmatched_employee','missing_project','duplicate_conflict'].includes(r.import_status)){
+    buttons='<div class="notice">Resolve the employee / project / assignment issue before attendance can be created.</div><div class="actions"><button class="btn orange" onclick="decideETimeofficeImport(\''+r.id+'\',\'ignored\')">Ignore</button></div>';
    }
    return '<div class="panel"><div class="heading"><div><b>'+esc(r.employee_name||'Unknown employee')+'</b><div class="muted">'+esc(r.employee_code)+' · '+esc(r.attendance_date)+'</div></div><span class="pill">'+esc(labels[r.import_status]||r.import_status)+'</span></div><div class="stats" style="grid-template-columns:repeat(4,minmax(0,1fr))"><div class="stat">Project<strong style="font-size:14px">'+esc(r.project_id?projectName(r.project_id):'Not assigned')+'</strong></div><div class="stat">IN<strong style="font-size:18px">'+esc(r.in_time||'—')+'</strong></div><div class="stat">OUT<strong style="font-size:18px">'+esc(r.out_time||'—')+'</strong></div><div class="stat">Work time<strong style="font-size:18px">'+esc(r.work_time||'—')+'</strong></div></div><div class="muted">Overtime: '+esc(r.overtime||'—')+' · Provider status: '+esc(r.provider_status||'—')+' · '+esc(r.provider_remark||'')+'</div>'+(r.review_note?'<div class="notice">Review note: '+esc(r.review_note)+'</div>':'')+buttons+'</div>';
   }).join('')||'<div class="panel empty">No records found for this filter.</div>';
  }catch(e){$('etimeReviewRows').innerHTML='<div class="panel message show error">'+esc(e.message)+'</div>'}
 }
 async function decideETimeofficeImport(id,decision){
- if(!confirm((decision==='reviewed'?'Approve this record for the next processing step?':'Ignore this record?')+' Attendance and payroll will not be changed.'))return;
+ const attendanceType=decision==='reviewed'?document.getElementById('etimeType_'+id)?.value:null;
+ const activityCodeId=decision==='reviewed'?document.getElementById('etimeActivity_'+id)?.value:null;
+ if(decision==='reviewed'&&(!attendanceType||!activityCodeId)){msg('Select attendance type and project activity code before approval.','error');return}
+ if(!confirm(decision==='reviewed'?'Create the attendance entry using the selected attendance type and activity code?':'Ignore this record?'))return;
  const note=prompt('Optional HR review note:','')||null,session=await db.auth.getSession(),token=session.data&&session.data.session&&session.data.session.access_token;
  try{
-  const response=await fetch('/api/etimeoffice-review',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({id,decision,note})});
+  const response=await fetch('/api/etimeoffice-review',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({id,decision,note,attendance_type:attendanceType,activity_code_id:activityCodeId})});
   const result=await response.json();if(!response.ok)throw new Error(result.error||'Review action failed.');
-  msg(decision==='reviewed'?'Approved for the next processing step. Attendance was not created.':'Record ignored.');
-  await loadETimeofficeReviewRows();
+  msg(decision==='reviewed'?'Attendance entry created successfully.':'Record ignored.');
+  await load();await loadETimeofficeReviewRows();
  }catch(e){msg(e.message,'error')}
 }
 
