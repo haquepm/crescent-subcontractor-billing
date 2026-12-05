@@ -100,6 +100,39 @@ export default async function handler(req, res) {
       return res.status(502).json({ error: "E-Timeoffice returned an API message.", providerMessage: String(providerError) });
     }
 
+    // Fetch the provider's daily IN/OUT summary as well as the raw machine punches.
+    // This avoids guessing IN/OUT from punch order or relying on an optional M_Flag.
+    const inOutUrl = new URL("https://api.etimeoffice.com/api/DownloadInOutPunchData");
+    inOutUrl.searchParams.set("Empcode", "TEST001");
+    inOutUrl.searchParams.set("FromDate", apiDate);
+    inOutUrl.searchParams.set("ToDate", apiDate);
+    const inOutResponse = await fetch(inOutUrl, {
+      method: "GET",
+      headers: {
+        Authorization: "Basic " + authValue,
+        "Content-Type": "application/json",
+        Accept: "application/json"
+      }
+    });
+    const inOutText = await inOutResponse.text();
+    let inOutPayload;
+    try { inOutPayload = JSON.parse(inOutText); } catch { inOutPayload = null; }
+    if (!inOutResponse.ok || !inOutPayload || typeof inOutPayload !== "object") {
+      console.error("E-Timeoffice IN/OUT summary request failed:", inOutResponse.status);
+      return res.status(502).json({
+        error: "Raw punches were retrieved, but E-Timeoffice IN/OUT summary could not be verified.",
+        providerStatus: inOutResponse.status
+      });
+    }
+    const inOutRows = Array.isArray(inOutPayload.InOutPunchData) ? inOutPayload.InOutPunchData : [];
+    const inOutError = inOutPayload.Error || inOutPayload.error || inOutPayload.Message || inOutPayload.message;
+    if (inOutError && !inOutRows.length) {
+      return res.status(502).json({
+        error: "Raw punches were retrieved, but E-Timeoffice returned an IN/OUT summary message.",
+        providerMessage: String(inOutError)
+      });
+    }
+
     return res.status(200).json({
       ok: true,
       employeeCode: "TEST001",
@@ -111,6 +144,19 @@ export default async function handler(req, res) {
         punchDate: row.PunchDate ?? "",
         flag: row.M_Flag ?? "",
         machineId: row.mcid ?? ""
+      })),
+      dailySummary: inOutRows.map(row => ({
+        name: row.Name ?? "",
+        employeeCode: row.Empcode ?? "",
+        inTime: row.INTime ?? "",
+        outTime: row.OUTTime ?? "",
+        workTime: row.WorkTime ?? "",
+        overTime: row.OverTime ?? "",
+        status: row.Status ?? "",
+        date: row.DateString ?? "",
+        remark: row.Remark ?? "",
+        lateIn: row.Late_In ?? "",
+        earlyOut: row.Erl_Out ?? ""
       }))
     });
   } catch (error) {
