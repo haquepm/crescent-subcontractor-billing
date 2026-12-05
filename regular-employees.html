@@ -914,9 +914,23 @@ async function recordMusterPayment(id){const m=musters.find(x=>x.id===id);const 
 
 async function renderETimeofficeReview(){
  if(!isHRUser&&!isSystemAdmin){$('view').innerHTML=header('E-Timeoffice Review','HR/Admin access only.');return}
- $('view').innerHTML=header('E-Timeoffice Attendance Review','Review imported punches, select attendance type and project activity, then approve to create the attendance entry.')+
- '<div class="panel"><div class="toolbar"><label>Date <input id="etimeReviewDate" type="date"></label><label>Status <select id="etimeReviewStatus"><option value="all">All statuses</option><option value="pending_review">Pending review</option><option value="unmatched_employee">Unmatched employee</option><option value="missing_project">Missing project</option><option value="duplicate_conflict">Assignment conflict</option><option value="reviewed">Approved / reviewed</option><option value="ignored">Ignored</option></select></label><button class="btn primary" id="etimeReviewLoad">Load Records</button></div><div class="notice">Check employee, project, date and punch times. Attendance type and overtime are calculated automatically from the 8:30 AM–6:00 PM shift. Select the activity code matching the employee’s nature of work. Approval creates the attendance entry; payroll is unchanged.</div><div id="etimeReviewSummary" class="muted">Loading…</div></div><div id="etimeReviewRows"></div>';
- $('etimeReviewLoad').onclick=loadETimeofficeReviewRows;await loadETimeofficeReviewRows();
+ $('view').innerHTML=header('E-Timeoffice Attendance Review','Fetch punches from the connected attendance device through E-Timeoffice, review them, and create attendance entries.')+
+ '<div class="panel"><div class="toolbar"><label>Device punch date <input id="etimeSyncDate" type="date"></label><button class="btn primary" id="etimeDeviceSync">Fetch Attendance from Device</button><span id="etimeSyncResult" class="muted"></span></div><div class="notice">Fetches the selected date from E-Timeoffice. New and pending records are refreshed; reviewed and ignored records are protected. This step does not write attendance or change payroll.</div><div class="toolbar"><label>Review date <input id="etimeReviewDate" type="date"></label><label>Status <select id="etimeReviewStatus"><option value="all">All statuses</option><option value="pending_review">Pending review</option><option value="unmatched_employee">Unmatched employee</option><option value="missing_project">Missing project</option><option value="duplicate_conflict">Assignment conflict</option><option value="reviewed">Approved / reviewed</option><option value="ignored">Ignored</option></select></label><button class="btn primary" id="etimeReviewLoad">Load Records</button></div><div class="notice">Check employee, project, date and punch times. Attendance type and overtime are calculated automatically from the 8:30 AM–6:00 PM shift. Select the activity code matching the employee’s nature of work. Approval creates the attendance entry; payroll is unchanged.</div><div id="etimeReviewSummary" class="muted">Loading…</div></div><div id="etimeReviewRows"></div>';
+ $('etimeReviewDate').value=dateToday();$('etimeSyncDate').value=dateToday();$('etimeReviewLoad').onclick=loadETimeofficeReviewRows;$('etimeDeviceSync').onclick=syncETimeofficeDevice;await loadETimeofficeReviewRows();
+}
+async function syncETimeofficeDevice(){
+ const date=$('etimeSyncDate').value;if(!date){msg('Select the device punch date.','error');return}
+ const session=await db.auth.getSession(),token=session.data&&session.data.session&&session.data.session.access_token;
+ if(!token){msg('Session expired. Sign in again.','error');return}
+ const button=$('etimeDeviceSync'),result=$('etimeSyncResult');button.disabled=true;button.textContent='Fetching…';result.textContent='Connecting to E-Timeoffice…';
+ try{
+  const response=await fetch('/api/etimeoffice-device-sync',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({date})});
+  const data=await response.json();if(!response.ok)throw new Error(data.error||'Device sync failed.');
+  result.textContent='Fetched '+data.providerRecords+' device record(s): '+data.newlyStaged+' new, '+data.refreshedPending+' refreshed, '+data.protectedReviewedOrIgnored+' protected.';
+  $('etimeReviewDate').value=date;$('etimeReviewStatus').value='all';await loadETimeofficeReviewRows();
+  msg('Device attendance fetched successfully. Review the imported punches below.','success');
+ }catch(e){result.textContent='';msg(e.message,'error')}
+ finally{button.disabled=false;button.textContent='Fetch Attendance from Device'}
 }
 async function loadETimeofficeReviewRows(){
  const session=await db.auth.getSession(),token=session.data&&session.data.session&&session.data.session.access_token;
