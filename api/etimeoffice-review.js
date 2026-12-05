@@ -40,7 +40,7 @@ export default async function handler(req, res) {
     if (!access) return res.status(403).json({ error: "HR/Admin access required." });
     const base = SUPABASE_URL + "/rest/v1/etimeoffice_attendance_imports";
     if (req.method === "GET") {
-      const date = typeof req.query?.date === "string" && /^\\d{4}-\\d{2}-\\d{2}$/.test(req.query.date) ? req.query.date : null;
+      const date = typeof req.query?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date) ? req.query.date : null;
       const status = typeof req.query?.status === "string" ? req.query.status : "all";
       const allowedStatuses = new Set(["all","pending_review","unmatched_employee","missing_project","duplicate_conflict","reviewed","ignored"]);
       if (!allowedStatuses.has(status)) return res.status(400).json({ error: "Invalid status filter." });
