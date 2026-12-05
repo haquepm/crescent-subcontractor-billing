@@ -80,7 +80,7 @@ export default async function handler(req, res) {
     }
 
     const [employeeRows, assignmentRows] = await Promise.all([
-      supabaseGet("regular_employees?select=id,employee_code,employee_name,is_active&is_active=eq.true", dbSecret),
+      supabaseGet("regular_employees?select=id,employee_code,employee_name,nature_of_work,is_active&is_active=eq.true", dbSecret),
       supabaseGet("regular_employee_project_assignments?select=employee_id,project_id,effective_from,effective_to,is_active&is_active=eq.true&and=(or(effective_from.is.null,effective_from.lte." + date + "),or(effective_to.is.null,effective_to.gte." + date + "))", dbSecret)
     ]);
     const employeesByCode = new Map();
@@ -151,6 +151,56 @@ export default async function handler(req, res) {
       const saved = await write.json();
       inserted += Array.isArray(saved) ? saved.length : 0;
     }
+    // Automatically create attendance for newly staged, fully matched punches.
+    // The configured system actor is an active Crescent administrator used only for created_by audit attribution.
+    const systemActorId = "907ef723-9196-42d3-98e7-22bffc156f47";
+    const pendingRows = await supabaseGet(
+      "etimeoffice_attendance_imports?select=id,employee_code,employee_id,project_id,in_time,out_time,work_time,attendance_date,import_status&attendance_date=eq." + date + "&import_status=eq.pending_review",
+      dbSecret
+    );
+    const activityProjectIds = [...new Set(pendingRows.map(x => x.project_id).filter(Boolean))];
+    const activityRows = activityProjectIds.length
+      ? await supabaseGet("regular_activity_codes?select=id,project_id,activity_code,activity_name&is_active=eq.true&project_id=in.(" + activityProjectIds.join(",") + ")", dbSecret)
+      : [];
+    const normalize = value => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const autoCreated = [];
+    const exceptions = [];
+    for (const item of pendingRows) {
+      const employee = employeeRows.find(x => x.id === item.employee_id);
+      const activities = activityRows.filter(x => x.project_id === item.project_id);
+      const nature = normalize(employee?.nature_of_work);
+      const matches = activities.filter(x => normalize(x.activity_name) === nature || normalize(x.activity_code) === nature);
+      if (!item.in_time || !item.out_time || item.in_time === "--:--" || item.out_time === "--:--") {
+        exceptions.push({ employee_code: item.employee_code, reason: "Missing IN/OUT punch" });
+        continue;
+      }
+      if (matches.length !== 1) {
+        exceptions.push({ employee_code: item.employee_code, reason: matches.length ? "Nature of Work matches multiple activity codes" : "No exact Activity Code match for Nature of Work" });
+        continue;
+      }
+      try {
+        const response = await fetch(SUPABASE_URL + "/rest/v1/rpc/approve_etimeoffice_attendance", {
+          method: "POST",
+          headers: { apikey: dbSecret, Authorization: "Bearer " + dbSecret, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            p_import_id: item.id,
+            p_attendance_type: null,
+            p_activity_code_id: matches[0].id,
+            p_review_note: "Automatically created by 2:00 AM E-Timeoffice sync. Activity code matched to employee Nature of Work.",
+            p_reviewed_by: systemActorId
+          })
+        });
+        const resultText = await response.text();
+        if (!response.ok) {
+          exceptions.push({ employee_code: item.employee_code, reason: "Attendance not created: " + resultText.slice(0, 250) });
+          continue;
+        }
+        autoCreated.push({ employee_code: item.employee_code, result: JSON.parse(resultText) });
+      } catch (error) {
+        exceptions.push({ employee_code: item.employee_code, reason: "Attendance creation failed: " + String(error?.message || error) });
+      }
+    }
+
     return res.status(200).json({
       ok: true,
       date,
@@ -162,7 +212,9 @@ export default async function handler(req, res) {
       assignmentConflicts: staged.filter(x => x.import_status === "duplicate_conflict").length,
       newlyStaged: inserted,
       duplicateRowsSkipped: Math.max(0, staged.length-inserted),
-      attendanceWritten: false,
+      attendanceWritten: autoCreated.length,
+      automaticallyCreated: autoCreated.length,
+      exceptions,
       payrollChanged: false
     });
   } catch (error) {
