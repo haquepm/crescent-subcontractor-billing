@@ -2,14 +2,27 @@
 const SUPABASE_URL = "https://iqltunrvlosxdxucibef.supabase.co";
 const EXCLUDED_EMPLOYEE_CODES = new Set(["0001"]); // Administrator account; never import attendance.
 
-function istYesterday() {
+function istDate(offsetDays = 0) {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit"
   }).formatToParts(new Date());
   const p = Object.fromEntries(parts.map(x => [x.type, x.value]));
   const today = new Date(Date.UTC(Number(p.year), Number(p.month)-1, Number(p.day)));
-  today.setUTCDate(today.getUTCDate()-1);
+  today.setUTCDate(today.getUTCDate()+offsetDays);
   return today.toISOString().slice(0,10);
+}
+function requestedDate(req) {
+  const supplied = req.query?.date;
+  if (supplied === undefined) return istDate(-1);
+  if (typeof supplied !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(supplied)) {
+    throw new Error("Invalid date. Use YYYY-MM-DD.");
+  }
+  const parsed = new Date(supplied + "T00:00:00.000Z");
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0,10) !== supplied) {
+    throw new Error("Invalid calendar date.");
+  }
+  if (supplied > istDate(0)) throw new Error("Future dates cannot be synchronised.");
+  return supplied;
 }
 function apiDate(iso) {
   const [y,m,d] = iso.split("-");
@@ -42,8 +55,9 @@ export default async function handler(req, res) {
   const auth = req.headers.authorization || "";
   if (auth !== "Bearer " + cronSecret) return res.status(401).json({ error: "Unauthorized." });
 
-  const date = istYesterday();
+  let date;
   try {
+    date = requestedDate(req);
     const authValue = Buffer.from(corporateId + ":" + apiUsername + ":" + apiPassword + ":True", "utf8").toString("base64");
     const url = new URL("https://api.etimeoffice.com/api/DownloadInOutPunchData");
     url.searchParams.set("Empcode", "ALL");
@@ -152,6 +166,9 @@ export default async function handler(req, res) {
       payrollChanged: false
     });
   } catch (error) {
+    if (error?.message === "Invalid date. Use YYYY-MM-DD." || error?.message === "Invalid calendar date." || error?.message === "Future dates cannot be synchronised.") {
+      return res.status(400).json({ error: error.message });
+    }
     console.error("E-Timeoffice daily staging sync error:", error?.message || "unknown error");
     return res.status(500).json({ error: "Daily attendance staging sync failed. Check server logs." });
   }
