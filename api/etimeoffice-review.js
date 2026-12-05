@@ -48,7 +48,22 @@ export default async function handler(req, res) {
       if (date) params.set("attendance_date", "eq." + date);
       if (status !== "all") params.set("import_status", "eq." + status);
       const rows = await jsonFetch(base + "?" + params.toString(), { headers: access.headers });
-      return res.status(200).json({ ok: true, rows });
+      const employeeIds = [...new Set(rows.map(r => r.employee_id).filter(Boolean))];
+      const projectIds = [...new Set(rows.map(r => r.project_id).filter(Boolean))];
+      const [employeeRows, activityRows] = await Promise.all([
+        employeeIds.length ? jsonFetch(SUPABASE_URL + "/rest/v1/regular_employees?select=id,nature_of_work,muster_category&id=in.(" + employeeIds.join(",") + ")", { headers: access.headers }) : [],
+        projectIds.length ? jsonFetch(SUPABASE_URL + "/rest/v1/regular_activity_codes?select=id,project_id,activity_code,activity_name,is_active&is_active=eq.true&project_id=in.(" + projectIds.join(",") + ")&order=activity_code.asc", { headers: access.headers }) : []
+      ]);
+      const employees = new Map((employeeRows || []).map(e => [e.id, e]));
+      const rowsWithOptions = rows.map(r => {
+        const employee = employees.get(r.employee_id) || {};
+        const activities = (activityRows || []).filter(a => a.project_id === r.project_id);
+        const norm = value => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+        const work = norm(employee.nature_of_work);
+        const match = activities.find(a => norm(a.activity_name) === work || norm(a.activity_code) === work);
+        return { ...r, nature_of_work: employee.nature_of_work || "", suggested_activity_code_id: match?.id || null, activity_options: activities };
+      });
+      return res.status(200).json({ ok: true, rows: rowsWithOptions });
     }
     const body = req.body || {};
     const id = String(body.id || "");
@@ -57,11 +72,24 @@ export default async function handler(req, res) {
     if (!/^[0-9a-f-]{36}$/i.test(id) || !["reviewed","ignored"].includes(decision)) {
       return res.status(400).json({ error: "Invalid review request." });
     }
+    if (decision === "reviewed") {
+      const attendanceType = String(body.attendance_type || "");
+      const activityCodeId = String(body.activity_code_id || "");
+      if (!["full_day","half_day"].includes(attendanceType) || !/^[0-9a-f-]{36}$/i.test(activityCodeId)) {
+        return res.status(400).json({ error: "Select Full Day or Half Day and a valid project activity code." });
+      }
+      const result = await jsonFetch(SUPABASE_URL + "/rest/v1/rpc/approve_etimeoffice_attendance", {
+        method: "POST",
+        headers: { ...access.headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ p_import_id: id, p_attendance_type: attendanceType, p_activity_code_id: activityCodeId, p_review_note: note, p_reviewed_by: access.user.id })
+      });
+      return res.status(200).json({ ok: true, result, attendanceWritten: true, payrollChanged: false });
+    }
     const params = new URLSearchParams({ id: "eq." + id, import_status: "in.(pending_review,unmatched_employee,missing_project,duplicate_conflict)" });
     const update = await jsonFetch(base + "?" + params.toString(), {
       method: "PATCH",
       headers: { ...access.headers, "Content-Type": "application/json", Prefer: "return=representation" },
-      body: JSON.stringify({ import_status: decision, reviewed_by: access.user.id, reviewed_at: new Date().toISOString(), review_note: note || (decision === "reviewed" ? "Approved in HR review; attendance entry not yet created." : "Ignored in HR review.") })
+      body: JSON.stringify({ import_status: "ignored", reviewed_by: access.user.id, reviewed_at: new Date().toISOString(), review_note: note || "Ignored in HR review." })
     });
     if (!Array.isArray(update) || update.length !== 1) {
       return res.status(409).json({ error: "This record was already reviewed or is no longer available. Refresh the list." });
