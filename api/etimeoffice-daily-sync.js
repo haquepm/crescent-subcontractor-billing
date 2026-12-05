@@ -81,7 +81,7 @@ export default async function handler(req, res) {
 
     const [employeeRows, assignmentRows] = await Promise.all([
       supabaseGet("regular_employees?select=id,employee_code,employee_name,is_active&is_active=eq.true", dbSecret),
-      supabaseGet("regular_employee_project_assignments?select=employee_id,project_id,effective_from,effective_to,is_active&is_active=eq.true&effective_from=lte." + date + "&or=(effective_to.is.null,effective_to.gte." + date + ")", dbSecret)
+      supabaseGet("regular_employee_project_assignments?select=employee_id,project_id,effective_from,effective_to,is_active&is_active=eq.true&and=(or(effective_from.is.null,effective_from.lte." + date + "),or(effective_to.is.null,effective_to.gte." + date + "))", dbSecret)
     ]);
     const employeesByCode = new Map();
     for (const employee of employeeRows) {
