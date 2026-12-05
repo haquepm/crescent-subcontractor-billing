@@ -49,6 +49,9 @@ export default async function handler(req, res) {
       if (status !== "all") params.set("import_status", "eq." + status);
       const rows = await jsonFetch(base + "?" + params.toString(), { headers: access.headers });
       const employeeIds = [...new Set(rows.map(r => r.employee_id).filter(Boolean))];
+      const attendanceRows = employeeIds.length ? await jsonFetch(SUPABASE_URL + "/rest/v1/regular_employee_attendance?select=employee_id,attendance_date&employee_id=in.(" + employeeIds.join(",") + ")", { headers: access.headers }) : [];
+      const attendanceKeys = new Set((attendanceRows || []).map(a => a.employee_id + "|" + a.attendance_date));
+      rows.forEach(r => { r.attendance_exists = !!r.employee_id && attendanceKeys.has(r.employee_id + "|" + r.attendance_date); });
       const projectIds = [...new Set(rows.map(r => r.project_id).filter(Boolean))];
       const [employeeRows, activityRows] = await Promise.all([
         employeeIds.length ? jsonFetch(SUPABASE_URL + "/rest/v1/regular_employees?select=id,nature_of_work,muster_category&id=in.(" + employeeIds.join(",") + ")", { headers: access.headers }) : [],
@@ -69,8 +72,48 @@ export default async function handler(req, res) {
     const id = String(body.id || "");
     const decision = String(body.decision || "");
     const note = body.note == null ? null : String(body.note).trim().slice(0, 500);
-    if (!/^[0-9a-f-]{36}$/i.test(id) || !["reviewed","ignored"].includes(decision)) {
+    if (!/^[0-9a-f-]{36}$/i.test(id) || !["reviewed","ignored","recover"].includes(decision)) {
       return res.status(400).json({ error: "Invalid review request." });
+    }
+    if (decision === "recover") {
+      const corporateId = process.env.ETIME_CORPORATE_ID;
+      const apiUsername = process.env.ETIME_API_USERNAME;
+      const apiPassword = process.env.ETIME_API_PASSWORD;
+      if (!corporateId || !apiUsername || !apiPassword) throw new Error("E-Timeoffice credentials are not configured.");
+      const existing = await jsonFetch(base + "?select=id,attendance_date,employee_code,import_status,employee_id,project_id&id=eq." + encodeURIComponent(id), { headers: access.headers });
+      if (!Array.isArray(existing) || existing.length !== 1 || existing[0].import_status !== "reviewed" || !existing[0].employee_id || !existing[0].project_id) {
+        return res.status(409).json({ error: "Only matched, previously reviewed records can be recovered." });
+      }
+      const item = existing[0];
+      const [year, month, day] = item.attendance_date.split("-");
+      const authValue = Buffer.from(corporateId + ":" + apiUsername + ":" + apiPassword + ":True", "utf8").toString("base64");
+      const providerUrl = new URL("https://api.etimeoffice.com/api/DownloadInOutPunchData");
+      providerUrl.searchParams.set("Empcode", item.employee_code);
+      providerUrl.searchParams.set("FromDate", day + "/" + month + "/" + year);
+      providerUrl.searchParams.set("ToDate", day + "/" + month + "/" + year);
+      const providerResponse = await fetch(providerUrl, { headers: { Authorization: "Basic " + authValue, "Content-Type": "application/json", Accept: "application/json" } });
+      const providerText = await providerResponse.text();
+      let provider;
+      try { provider = providerText ? JSON.parse(providerText) : null; } catch { provider = null; }
+      if (!providerResponse.ok || !provider) return res.status(502).json({ error: "Could not refresh punches from E-Timeoffice." });
+      const providerRows = Array.isArray(provider.InOutPunchData) ? provider.InOutPunchData : [];
+      const matches = providerRows.filter(row => String(row.Empcode || "").trim().toUpperCase() === String(item.employee_code).trim().toUpperCase());
+      if (matches.length !== 1) return res.status(409).json({ error: matches.length ? "E-Timeoffice returned multiple records for this employee and date; recovery was not performed." : "E-Timeoffice returned no daily record for this employee and date." });
+      const punch = matches[0];
+      const recovered = await jsonFetch(SUPABASE_URL + "/rest/v1/rpc/recover_etimeoffice_attendance_import", {
+        method: "POST",
+        headers: { ...access.headers, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          p_import_id: id, p_in_time: punch.INTime == null ? null : String(punch.INTime),
+          p_out_time: punch.OUTTime == null ? null : String(punch.OUTTime),
+          p_work_time: punch.WorkTime == null ? null : String(punch.WorkTime),
+          p_overtime: punch.OverTime == null ? null : String(punch.OverTime),
+          p_provider_status: punch.Status == null ? null : String(punch.Status),
+          p_provider_remark: punch.Remark == null ? null : String(punch.Remark),
+          p_raw_payload: punch, p_reviewed_by: access.user.id
+        })
+      });
+      return res.status(200).json({ ok: true, result: recovered, attendanceWritten: false, payrollChanged: false });
     }
     if (decision === "reviewed") {
       const activityCodeId = String(body.activity_code_id || "");
