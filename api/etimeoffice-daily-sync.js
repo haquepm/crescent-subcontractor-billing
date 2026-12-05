@@ -14,7 +14,7 @@ function istDate(offsetDays = 0) {
 function requestedDate(req) {
   const supplied = req.query?.date;
   if (supplied === undefined) return istDate(-1);
-  if (typeof supplied !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(supplied)) {
+  if (typeof supplied !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(supplied)) {
     throw new Error("Invalid date. Use YYYY-MM-DD.");
   }
   const parsed = new Date(supplied + "T00:00:00.000Z");
