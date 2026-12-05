@@ -1,5 +1,6 @@
 // Daily E-Timeoffice import: staging only. This endpoint never writes to attendance or payroll.
 const SUPABASE_URL = "https://iqltunrvlosxdxucibef.supabase.co";
+const EXCLUDED_EMPLOYEE_CODES = new Set(["0001"]); // Administrator account; never import attendance.
 
 function istYesterday() {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -81,9 +82,14 @@ export default async function handler(req, res) {
     }
 
     const staged = [];
+    let excludedAdministrators = 0;
     for (const row of providerRows) {
       const code = String(row.Empcode || "").trim();
       if (!code) continue;
+      if (EXCLUDED_EMPLOYEE_CODES.has(code.toUpperCase())) {
+        excludedAdministrators++;
+        continue;
+      }
       const matches = employeesByCode.get(code.toUpperCase()) || [];
       const employee = matches.length === 1 ? matches[0] : null;
       const assignments = employee ? (assignmentsByEmployee.get(employee.id) || []) : [];
@@ -135,6 +141,7 @@ export default async function handler(req, res) {
       ok: true,
       date,
       providerRecords: providerRows.length,
+      excludedAdministrators,
       eligibleForReview: staged.filter(x => x.import_status === "pending_review").length,
       unmatchedEmployees: staged.filter(x => x.import_status === "unmatched_employee").length,
       missingProject: staged.filter(x => x.import_status === "missing_project").length,
