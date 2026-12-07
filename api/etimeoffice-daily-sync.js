@@ -130,26 +130,49 @@ export default async function handler(req, res) {
       });
     }
 
-    let inserted = 0;
-    for (let i=0; i<staged.length; i+=100) {
-      const batch = staged.slice(i,i+100);
-      const write = await fetch(SUPABASE_URL + "/rest/v1/etimeoffice_attendance_imports?on_conflict=attendance_date,employee_code", {
-        method: "POST",
-        headers: {
-          apikey: dbSecret,
-          Authorization: "Bearer " + dbSecret,
-          "Content-Type": "application/json",
-          Prefer: "resolution=ignore-duplicates,return=representation"
-        },
-        body: JSON.stringify(batch)
-      });
-      if (!write.ok) {
-        const errorText = await write.text();
-        console.error("E-Timeoffice staging insert failed:", write.status, errorText.slice(0,500));
-        throw new Error("Unable to save the attendance import staging batch.");
+    const existingRows = await supabaseGet(
+      "etimeoffice_attendance_imports?select=id,employee_code,import_status&attendance_date=eq." + date,
+      dbSecret
+    );
+    const existingByCode = new Map((existingRows || []).map(x => [String(x.employee_code || "").trim().toUpperCase(), x]));
+    let inserted = 0, refreshed = 0, protectedRows = 0;
+    for (const item of staged) {
+      const prior = existingByCode.get(String(item.employee_code || "").trim().toUpperCase());
+      if (prior && ["reviewed", "ignored"].includes(prior.import_status)) {
+        protectedRows++;
+        continue;
       }
-      const saved = await write.json();
-      inserted += Array.isArray(saved) ? saved.length : 0;
+      if (prior) {
+        const update = await fetch(SUPABASE_URL + "/rest/v1/etimeoffice_attendance_imports?id=eq." + encodeURIComponent(prior.id) + "&import_status=in.(pending_review,unmatched_employee,missing_project,duplicate_conflict)", {
+          method: "PATCH",
+          headers: {
+            apikey: dbSecret,
+            Authorization: "Bearer " + dbSecret,
+            "Content-Type": "application/json",
+            Prefer: "return=minimal"
+          },
+          body: JSON.stringify(item)
+        });
+        if (!update.ok) throw new Error("Unable to refresh an existing pending attendance import.");
+        refreshed++;
+      } else {
+        const write = await fetch(SUPABASE_URL + "/rest/v1/etimeoffice_attendance_imports", {
+          method: "POST",
+          headers: {
+            apikey: dbSecret,
+            Authorization: "Bearer " + dbSecret,
+            "Content-Type": "application/json",
+            Prefer: "return=minimal"
+          },
+          body: JSON.stringify(item)
+        });
+        if (!write.ok) {
+          const errorText = await write.text();
+          console.error("E-Timeoffice staging insert failed:", write.status, errorText.slice(0, 300));
+          throw new Error("Unable to save an attendance import record.");
+        }
+        inserted++;
+      }
     }
     // Automatically create attendance for newly staged, fully matched punches.
     // The configured system actor is an active Crescent administrator used only for created_by audit attribution.
@@ -211,6 +234,8 @@ export default async function handler(req, res) {
       missingProject: staged.filter(x => x.import_status === "missing_project").length,
       assignmentConflicts: staged.filter(x => x.import_status === "duplicate_conflict").length,
       newlyStaged: inserted,
+      refreshedPending: refreshed,
+      protectedReviewedOrIgnored: protectedRows,
       duplicateRowsSkipped: Math.max(0, staged.length-inserted),
       attendanceWritten: autoCreated.length > 0,
       automaticallyCreated: autoCreated.length,
@@ -221,7 +246,7 @@ export default async function handler(req, res) {
     if (error?.message === "Invalid date. Use YYYY-MM-DD." || error?.message === "Invalid calendar date." || error?.message === "Future dates cannot be synchronised.") {
       return res.status(400).json({ error: error.message });
     }
-    console.error("E-Timeoffice daily staging sync error:", error?.message || "unknown error");
+    console.error("E-Timeoffice daily attendance sync error:", error?.message || "unknown error");
     return res.status(500).json({ error: "Daily attendance staging sync failed. Check server logs." });
   }
 }
