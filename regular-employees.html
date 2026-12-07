@@ -173,31 +173,25 @@ input:focus,select:focus,.field input:focus,.field select:focus{border-color:#b5
  .payroll-sheet th:nth-child(n+6):nth-child(-n+40),.payroll-sheet td:nth-child(n+6):nth-child(-n+40){min-width:7mm!important;padding:2px 1px!important}
 }
 </style><style id="etimeoffice-compact-labour-rows">
-/* E-Timeoffice: replace tall employee cards with compact, approximately 1 cm rows. */
+/* E-Timeoffice: clean six-column labour list. */
 #etimeReviewRows{overflow-x:auto;display:flex;flex-direction:column;gap:0}
-#etimeReviewRows>.panel{display:grid;grid-template-columns:minmax(155px,1.2fr) minmax(130px,1fr) 66px 66px 76px minmax(250px,2fr) minmax(190px,1.5fr);align-items:center;gap:8px;min-width:1050px;height:38px;min-height:38px;max-height:38px;margin:0!important;padding:2px 10px!important;overflow:hidden;border:0;border-bottom:1px solid #eeeaf1;border-radius:0;background:#fff;box-shadow:none}
+#etimeReviewRows>.panel{display:grid;grid-template-columns:minmax(150px,1.5fr) minmax(125px,1.2fr) 82px 82px 100px 82px;align-items:center;gap:10px;min-width:680px;height:38px;min-height:38px;max-height:38px;margin:0!important;padding:2px 12px!important;overflow:hidden;border:0;border-bottom:1px solid #eeeaf1;border-radius:0;background:#fff;box-shadow:none}
 #etimeReviewRows>.panel:hover{background:#fcf8fd}
-#etimeReviewRows>.panel>.heading{grid-column:1;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:0;min-width:0;margin:0;overflow:hidden}
+#etimeReviewRows>.panel>.heading{grid-column:1;display:block;min-width:0;margin:0;overflow:hidden}
 #etimeReviewRows>.panel>.heading>div{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.15}
-#etimeReviewRows>.panel>.heading b{font-size:11px;line-height:1.1}
-#etimeReviewRows>.panel>.heading .muted{font-size:9px;line-height:1.1;white-space:nowrap}
-#etimeReviewRows>.panel>.heading>.pill{font-size:8px;padding:1px 6px;line-height:1.2;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#etimeReviewRows>.panel>.heading b{font-size:12px;line-height:1.2}
+#etimeReviewRows>.panel>.heading .muted,#etimeReviewRows>.panel>.heading>.pill{display:none!important}
 #etimeReviewRows>.panel>.stats{display:contents!important}
-#etimeReviewRows>.panel>.stats>.stat{display:flex;flex-direction:column;justify-content:center;gap:0;min-width:0;min-height:0;height:34px;margin:0;padding:0 3px!important;border:0;border-radius:0;background:transparent!important;box-shadow:none}
-#etimeReviewRows>.panel>.stats>.stat strong{display:block;max-width:100%;margin:0;font-size:10px!important;line-height:1.15;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#etimeReviewRows>.panel>.stats>.stat{font-size:9px;line-height:1.1;color:#77717d}
+#etimeReviewRows>.panel>.stats>.stat{display:flex;flex-direction:column;justify-content:center;gap:1px;min-width:0;min-height:0;height:34px;margin:0;padding:0 2px!important;border:0;border-radius:0;background:transparent!important;box-shadow:none;font-size:10px;line-height:1.1;color:#77717d}
+#etimeReviewRows>.panel>.stats>.stat strong{display:block;max-width:100%;margin:0;font-size:11px!important;line-height:1.2;font-weight:600;color:#17131b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #etimeReviewRows>.panel>.stats>.stat:nth-child(1){grid-column:2}
 #etimeReviewRows>.panel>.stats>.stat:nth-child(2){grid-column:3}
 #etimeReviewRows>.panel>.stats>.stat:nth-child(3){grid-column:4}
 #etimeReviewRows>.panel>.stats>.stat:nth-child(4){grid-column:5}
-#etimeReviewRows>.panel>.muted{grid-column:6;min-width:0;max-height:30px;margin:0;font-size:9px;line-height:1.2;overflow:hidden;text-overflow:ellipsis}
-#etimeReviewRows>.panel>.notice{grid-column:7;min-width:0;max-height:30px;margin:0;padding:3px 6px;border-radius:6px;font-size:9px;line-height:1.15;overflow:hidden;text-overflow:ellipsis}
-#etimeReviewRows>.panel>.muted:has(+.notice){grid-column:6}
-#etimeReviewRows>.panel>.muted:not(:has(+.notice)){grid-column:6}
-#etimeReviewRows>.panel>.muted+ .muted{display:none}
-#etimeReviewRows>.panel>.notice+ .muted{display:none}
+#etimeReviewRows>.panel>.stats>.stat:nth-child(5){grid-column:6}
+#etimeReviewRows>.panel>.muted,#etimeReviewRows>.panel>.notice{display:none!important}
 #etimeReviewRows>.panel>.empty{grid-column:1/-1}
-@media(max-width:800px){#etimeReviewRows{padding-bottom:4px}#etimeReviewRows>.panel{min-width:1050px}}
+@media(max-width:800px){#etimeReviewRows{padding-bottom:4px}#etimeReviewRows>.panel{min-width:680px}}
 </style>
 </head><body>
 <div id="login"><div class="brand">CRESCENT <small>CONTRACTORS PVT. LTD.</small></div><h2>Regular Employee Management</h2><p class="muted">Sign in using your existing Crescent portal account.</p><form id="loginForm"><label>Username</label><input id="username" type="text" autocomplete="username" required><label>Password</label><input id="password" type="password" required><button type="submit" class="btn primary" style="width:100%">Sign in</button></form><div id="loginMsg" class="message"></div></div>
@@ -991,7 +985,7 @@ async function loadETimeofficeReviewRows(){
    else if(r.import_status==='unmatched_employee')detail='<div class="notice">Employee code did not match one active employee record. Correct the employee master mapping.</div>';
    else if(r.import_status==='missing_project'||r.import_status==='duplicate_conflict')detail='<div class="notice">Project assignment must be corrected before attendance can be saved.</div>';
    const activity=(r.activity_options||[]).find(x=>x.id===r.suggested_activity_code_id);
-   return '<div class="panel"><div class="heading"><div><b>'+esc(r.employee_name||'Unknown employee')+'</b><div class="muted">'+esc(r.employee_code)+' · '+esc(r.attendance_date)+'</div></div><span class="pill">'+esc(labels[r.import_status]||r.import_status)+'</span></div><div class="stats" style="grid-template-columns:repeat(4,minmax(0,1fr))"><div class="stat">Project<strong style="font-size:14px">'+esc(r.project_id?projectName(r.project_id):'Not assigned')+'</strong></div><div class="stat">IN<strong style="font-size:18px">'+esc(r.in_time||'—')+'</strong></div><div class="stat">OUT<strong style="font-size:18px">'+esc(r.out_time||'—')+'</strong></div><div class="stat">Work time<strong style="font-size:18px">'+esc(r.work_time||'—')+'</strong></div></div><div class="muted">Calculated: '+esc(att)+' · Calculated OT: '+esc(ot)+' · Nature of Work: '+esc(r.nature_of_work||'Not maintained')+' · Activity: '+esc(activity?activity.activity_code+' - '+activity.activity_name:'No exact activity match')+'</div>'+detail+(r.review_note?'<div class="muted">System note: '+esc(r.review_note)+'</div>':'')+'</div>';
+   return '<div class="panel"><div class="heading"><div><b>'+esc(r.employee_name||'Unknown employee')+'</b></div></div><div class="stats"><div class="stat">Project<strong>'+esc(r.project_id?projectName(r.project_id):'Not assigned')+'</strong></div><div class="stat">IN<strong>'+esc(r.in_time||'—')+'</strong></div><div class="stat">OUT<strong>'+esc(r.out_time||'—')+'</strong></div><div class="stat">Work time<strong>'+esc(r.work_time||'—')+'</strong></div><div class="stat">OT<strong>'+esc(ot)+'</strong></div></div></div>';
   }).join('')||'<div class="panel empty">No device punches found for this date. Use Refresh Device Punches to fetch the latest data.</div>';
  }catch(e){$('etimeReviewRows').innerHTML='<div class="panel message show error">'+esc(e.message)+'</div>'}
 }
