@@ -913,24 +913,33 @@ async function renderPayrollReports(){
 async function recordMusterPayment(id){const m=musters.find(x=>x.id===id);const payment_date=prompt('Payment date (YYYY-MM-DD)',dateToday());if(!payment_date)return;const payment_method=prompt('Payment method (Bank transfer / Cash / UPI):','Bank transfer');if(!payment_method)return;const reference_number=prompt('Payment reference / UTR (optional):')||null;try{await rpc('record_regular_employee_muster_payment',{p_muster_id:id,p_payment_date:payment_date,p_amount:Number(m.total_net),p_payment_method:payment_method,p_reference_number:reference_number,p_remarks:null});await load();renderPayments();msg('Payment recorded.')}catch(e){msg(e.message,'error')}}
 
 async function renderETimeofficeReview(){
- if(!isHRUser&&!isSystemAdmin){$('view').innerHTML=header('E-Timeoffice Review','HR/Admin access only.');return}
- $('view').innerHTML=header('E-Timeoffice Attendance Review','Fetch punches from the connected attendance device through E-Timeoffice, review them, and create attendance entries.')+
- '<div class="panel"><div class="notice">Automatic device sync runs daily at 2:00 AM IST and creates attendance entries directly when employee, project, punches and Nature of Work to Activity Code match. HR attention is required only for exceptions. Payroll is not changed.</div><div class="toolbar"><label>Exception / sync date <input id="etimeReviewDate" type="date"></label><label>Status <select id="etimeReviewStatus"><option value="all">All statuses</option><option value="pending_review">Pending review</option><option value="unmatched_employee">Unmatched employee</option><option value="missing_project">Missing project</option><option value="duplicate_conflict">Assignment conflict</option><option value="reviewed">Approved / reviewed</option><option value="ignored">Ignored</option></select></label><button class="btn primary" id="etimeReviewLoad">Load Records</button></div><div class="notice">Check employee, project, date and punch times. Attendance type and overtime are calculated automatically from the 8:30 AM–6:00 PM shift. Resolve only unmatched or incomplete records. Normal matched attendance is created automatically by the daily sync; payroll is unchanged.</div><div id="etimeReviewSummary" class="muted">Loading…</div></div><div id="etimeReviewRows"></div>';
- $('etimeReviewDate').value=dateToday();$('etimeReviewLoad').onclick=loadETimeofficeReviewRows;await loadETimeofficeReviewRows();
+ if(!isHRUser&&!isSystemAdmin){$('view').innerHTML=header('E-Timeoffice Attendance','HR/Admin access only.');return}
+ $('view').innerHTML=header('Device Attendance & Present Labour List','Live punch visibility, daily present-labour reporting and automatic attendance finalisation.')+
+ '<div class="panel"><div class="notice"><b>Automatic attendance:</b> The device sync finalises the previous day at 2:00 AM IST. Matched employees with a valid project, complete IN/OUT punches and matching Nature of Work are saved automatically. HR approval is not required. Payroll is not changed.</div><div class="toolbar"><label>Attendance date <input id="etimeReviewDate" type="date"></label><label>Status <select id="etimeReviewStatus"><option value="all">All statuses</option><option value="pending_review">Pending / exception</option><option value="unmatched_employee">Unmatched employee</option><option value="missing_project">Missing project</option><option value="duplicate_conflict">Assignment conflict</option><option value="reviewed">Auto saved</option><option value="ignored">Ignored</option></select></label><button class="btn primary" id="etimeReviewLoad">Load Records</button><button class="btn" id="etimeLiveSync">Refresh Device Punches</button><button class="btn orange" id="etimePresentList">Generate Present Labour List</button></div><div class="notice">Use Refresh Device Punches during the morning to update today's scanned employees. Generate Present Labour List before 10:00 AM to download the employee-wise present list with project and saved Nature of Work. Final attendance, OUT time and overtime are saved automatically at 2:00 AM IST.</div><div id="etimeSyncResult" class="muted"></div><div id="etimeReviewSummary" class="muted">Loading…</div></div><div id="etimeReviewRows"></div>';
+ $('etimeReviewDate').value=dateToday();$('etimeReviewLoad').onclick=loadETimeofficeReviewRows;$('etimeLiveSync').onclick=syncETimeofficeDevice;$('etimePresentList').onclick=downloadPresentLabourList;await loadETimeofficeReviewRows();
 }
 async function syncETimeofficeDevice(){
- const date=$('etimeSyncDate').value;if(!date){msg('Select the device punch date.','error');return}
+ const date=$('etimeReviewDate').value;if(!date){msg('Select the device punch date.','error');return}
  const session=await db.auth.getSession(),token=session.data&&session.data.session&&session.data.session.access_token;
  if(!token){msg('Session expired. Sign in again.','error');return}
- const button=$('etimeDeviceSync'),result=$('etimeSyncResult');button.disabled=true;button.textContent='Fetching…';result.textContent='Connecting to E-Timeoffice…';
+ const button=$('etimeLiveSync'),result=$('etimeSyncResult');button.disabled=true;button.textContent='Refreshing…';result.textContent='Connecting to E-Timeoffice…';
  try{
   const response=await fetch('/api/etimeoffice-device-sync',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({date})});
   const data=await response.json();if(!response.ok)throw new Error(data.error||'Device sync failed.');
-  result.textContent='Fetched '+data.providerRecords+' device record(s): '+data.newlyStaged+' new, '+data.refreshedPending+' refreshed, '+data.protectedReviewedOrIgnored+' protected.';
-  $('etimeReviewDate').value=date;$('etimeReviewStatus').value='all';await loadETimeofficeReviewRows();
-  msg('Device attendance fetched successfully. Review the imported punches below.','success');
+  result.textContent='Device returned '+data.providerRecords+' record(s): '+data.newlyStaged+' new, '+data.refreshedPending+' refreshed. Reviewed / ignored records protected.';
+  await loadETimeofficeReviewRows();msg('Device punches refreshed.','success');
  }catch(e){result.textContent='';msg(e.message,'error')}
- finally{button.disabled=false;button.textContent='Fetch Attendance from Device'}
+ finally{button.disabled=false;button.textContent='Refresh Device Punches'}
+}
+function downloadPresentLabourList(){
+ const rows=(window.etimeofficeRows||[]).filter(r=>r.in_time&&String(r.in_time).trim()&&r.in_time!=='--:--'&&!['unmatched_employee','ignored'].includes(r.import_status));
+ if(!rows.length){msg('No present labour punches found. Refresh device punches first.','error');return}
+ const escCsv=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+ const lines=[['Sl No','Employee Code','Employee Name','Project','IN Time','OUT Time','Nature of Work','Activity Code','Status'].map(escCsv).join(',')];
+ rows.forEach((r,i)=>{const activity=(r.activity_options||[]).find(a=>a.id===r.suggested_activity_code_id);lines.push([i+1,r.employee_code,r.employee_name,projectName(r.project_id)||'Not assigned',r.in_time,r.out_time,r.nature_of_work,activity?(activity.activity_code+' - '+activity.activity_name):'Activity code mapping required',r.import_status].map(escCsv).join(','))});
+ const blob=new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8;'}),url=URL.createObjectURL(blob),link=document.createElement('a');
+ link.href=url;link.download='Crescent_Present_Labour_List_'+$('etimeReviewDate').value+'.csv';document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
+ msg('Present labour list generated: '+rows.length+' employee(s).','success');
 }
 async function loadETimeofficeReviewRows(){
  const session=await db.auth.getSession(),token=session.data&&session.data.session&&session.data.session.access_token;
@@ -940,24 +949,23 @@ async function loadETimeofficeReviewRows(){
  try{
   const response=await fetch('/api/etimeoffice-review?status='+encodeURIComponent(status)+(date?'&date='+encodeURIComponent(date):''),{headers:{Authorization:'Bearer '+token}});
   const result=await response.json();if(!response.ok)throw new Error(result.error||'Could not load records.');
-  const rows=result.rows||[];$('etimeReviewSummary').textContent=rows.length+' record(s) found. Only newly approved pending records create attendance entries. Older reviewed records may not have created attendance; verify the attendance register. Payroll remains unchanged.';
+  const rows=result.rows||[];window.etimeofficeRows=rows;
+  const present=rows.filter(r=>r.in_time&&r.in_time!=='--:--'&&!['unmatched_employee','ignored'].includes(r.import_status)).length;
+  const saved=rows.filter(r=>r.attendance_exists).length;
+  $('etimeReviewSummary').textContent=rows.length+' device record(s) · '+present+' present punch(es) · '+saved+' attendance record(s) saved. Normal attendance is finalised automatically at 2:00 AM IST; no HR approval is needed.';
   $('etimeReviewRows').innerHTML=rows.map(r=>{
-   const labels={pending_review:'Pending review',unmatched_employee:'Unmatched employee',missing_project:'Missing project',duplicate_conflict:'Assignment conflict',reviewed:'Reviewed (verify attendance)',ignored:'Ignored'};
-   let buttons='';
-   if(r.import_status==='pending_review'){
-    const options=(r.activity_options||[]).map(a=>'<option value="'+a.id+'" '+(a.id===r.suggested_activity_code_id?'selected':'')+'>'+esc(a.activity_code+' · '+a.activity_name)+'</option>').join('');
-    const parseTime=v=>{if(!v)return null;const m=String(v).match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i);if(!m)return null;let h=+m[1],min=+m[2];if(m[3]){if(m[3].toUpperCase()==='PM'&&h<12)h+=12;if(m[3].toUpperCase()==='AM'&&h===12)h=0;}return h*60+min;};
-    const im=parseTime(r.in_time),om=parseTime(r.out_time),mins=im!==null&&om!==null&&om>im?om-im:null,att=mins===null?'Cannot calculate':mins>=570?'Full Day':mins>=285?'Half Day':'Below Half Day',ot=om===null?'—':(Math.max(0,om-1080)/60).toFixed(2)+' hrs';
-    buttons='<div class="formgrid" style="margin-top:16px"><div class="field"><label>Calculated Attendance</label><input value="'+att+'" disabled></div><div class="field"><label>Calculated Overtime</label><input value="'+ot+'" disabled></div><div class="field"><label>Nature of Work</label><input value="'+esc(r.nature_of_work||'Not maintained in employee master')+'" disabled></div><div class="field"><label>Project Activity Code *</label><select id="etimeActivity_'+r.id+'"><option value="">Select activity code</option>'+options+'</select></div></div><div class="muted">Shift: 8:30 AM–6:00 PM · No lunch deduction · Full Day ≥ 9h 30m · Half Day ≥ 4h 45m · OT after 6:00 PM</div>'+(mins===null?'Punch times are missing or invalid; approval is disabled.':mins<285?'Below 4 hours 45 minutes; approval is blocked.':'')+'<div class="actions"><button class="btn primary" '+(mins===null||mins<285?'disabled':'')+' onclick="decideETimeofficeImport(\''+r.id+'\',\'reviewed\')">Approve & Create Attendance</button><button class="btn orange" onclick="decideETimeofficeImport(\''+r.id+'\',\'ignored\')">Ignore</button></div>';
-   } else if(r.import_status==='reviewed'&&!r.attendance_exists){
-    buttons='<div class="notice">This record was reviewed by the earlier workflow, but no attendance entry exists. Recovery will refresh punches from E-Timeoffice and return it to pending review. No attendance or payroll will be written.</div><div class="actions"><button class="btn primary" onclick="decideETimeofficeImport(\''+r.id+'\',\'recover\')">Recover & Refresh Punches</button></div>';
-   } else if(r.import_status==='reviewed'&&r.attendance_exists){
-    buttons='<div class="muted">Attendance entry already exists. Recovery is disabled to prevent duplicate attendance.</div>';
-   } else if(['unmatched_employee','missing_project','duplicate_conflict'].includes(r.import_status)){
-    buttons='<div class="notice">Resolve the employee / project / assignment issue before attendance can be created.</div><div class="actions"><button class="btn orange" onclick="decideETimeofficeImport(\''+r.id+'\',\'ignored\')">Ignore</button></div>';
-   }
-   return '<div class="panel"><div class="heading"><div><b>'+esc(r.employee_name||'Unknown employee')+'</b><div class="muted">'+esc(r.employee_code)+' · '+esc(r.attendance_date)+'</div></div><span class="pill">'+esc(labels[r.import_status]||r.import_status)+'</span></div><div class="stats" style="grid-template-columns:repeat(4,minmax(0,1fr))"><div class="stat">Project<strong style="font-size:14px">'+esc(r.project_id?projectName(r.project_id):'Not assigned')+'</strong></div><div class="stat">IN<strong style="font-size:18px">'+esc(r.in_time||'—')+'</strong></div><div class="stat">OUT<strong style="font-size:18px">'+esc(r.out_time||'—')+'</strong></div><div class="stat">Work time<strong style="font-size:18px">'+esc(r.work_time||'—')+'</strong></div></div><div class="muted">Overtime: '+esc(r.overtime||'—')+' · Provider status: '+esc(r.provider_status||'—')+' · '+esc(r.provider_remark||'')+'</div>'+(r.review_note?'<div class="notice">Review note: '+esc(r.review_note)+'</div>':'')+buttons+'</div>';
-  }).join('')||'<div class="panel empty">No records found for this filter.</div>';
+   const labels={pending_review:'Awaiting automatic finalisation / exception',unmatched_employee:'Unmatched employee',missing_project:'Missing project assignment',duplicate_conflict:'Multiple project assignments',reviewed:'Processed',ignored:'Ignored'};
+   const parseTime=v=>{if(!v)return null;const m=String(v).match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i);if(!m)return null;let h=+m[1],min=+m[2];if(m[3]){if(m[3].toUpperCase()==='PM'&&h<12)h+=12;if(m[3].toUpperCase()==='AM'&&h===12)h=0;}return h*60+min;};
+   const im=parseTime(r.in_time),om=parseTime(r.out_time),mins=im!==null&&om!==null&&om>im?om-im:null,att=mins===null?'Pending punch':mins>=570?'Full Day':mins>=240?'Half Day':'Under 4 hours - exception',ot=om===null?'Pending OUT':(Math.max(0,om-1080)/60).toFixed(2)+' hrs';
+   let detail='';
+   if(r.attendance_exists)detail='<div class="notice">Attendance is already saved in the attendance register.</div>';
+   else if(r.import_status==='pending_review'&&mins!==null&&mins<240)detail='<div class="notice">Under 4 hours: not eligible for automatic attendance finalisation. This record remains an exception; no attendance has been written.</div>';
+   else if(r.import_status==='pending_review')detail='<div class="notice">Not yet finalised. The 2:00 AM job should save matched completed punches automatically. If this is a previous date, check the employee Nature of Work and project Activity Code mapping.</div>';
+   else if(r.import_status==='unmatched_employee')detail='<div class="notice">Employee code did not match one active employee record. Correct the employee master mapping.</div>';
+   else if(r.import_status==='missing_project'||r.import_status==='duplicate_conflict')detail='<div class="notice">Project assignment must be corrected before attendance can be saved.</div>';
+   const activity=(r.activity_options||[]).find(x=>x.id===r.suggested_activity_code_id);
+   return '<div class="panel"><div class="heading"><div><b>'+esc(r.employee_name||'Unknown employee')+'</b><div class="muted">'+esc(r.employee_code)+' · '+esc(r.attendance_date)+'</div></div><span class="pill">'+esc(labels[r.import_status]||r.import_status)+'</span></div><div class="stats" style="grid-template-columns:repeat(4,minmax(0,1fr))"><div class="stat">Project<strong style="font-size:14px">'+esc(r.project_id?projectName(r.project_id):'Not assigned')+'</strong></div><div class="stat">IN<strong style="font-size:18px">'+esc(r.in_time||'—')+'</strong></div><div class="stat">OUT<strong style="font-size:18px">'+esc(r.out_time||'—')+'</strong></div><div class="stat">Work time<strong style="font-size:18px">'+esc(r.work_time||'—')+'</strong></div></div><div class="muted">Calculated: '+esc(att)+' · Calculated OT: '+esc(ot)+' · Nature of Work: '+esc(r.nature_of_work||'Not maintained')+' · Activity: '+esc(activity?activity.activity_code+' - '+activity.activity_name:'No exact activity match')+'</div>'+detail+(r.review_note?'<div class="muted">System note: '+esc(r.review_note)+'</div>':'')+'</div>';
+  }).join('')||'<div class="panel empty">No device punches found for this date. Use Refresh Device Punches to fetch the latest data.</div>';
  }catch(e){$('etimeReviewRows').innerHTML='<div class="panel message show error">'+esc(e.message)+'</div>'}
 }
 async function decideETimeofficeImport(id,decision){
