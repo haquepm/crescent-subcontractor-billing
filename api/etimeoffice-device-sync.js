@@ -54,6 +54,44 @@ export default async function handler(req, res) {
     const rows=Array.isArray(provider?.InOutPunchData)?provider.InOutPunchData:[];
     const providerError=provider?.Error||provider?.error||provider?.Message||provider?.message;
     if(providerError&&!rows.length)return res.status(502).json({error:"E-Timeoffice: "+String(providerError)});
+
+    // Some E-Timeoffice accounts return an incomplete ALL daily-summary result
+    // while the raw machine-punch endpoint already contains the missing employee.
+    // Use raw punches to identify only those missing employee codes, then request
+    // each missing employee's daily summary individually. Never guess IN/OUT times.
+    let rawPunchRecords=0, recoveredFromRawPunches=0, rawPunchFallbackWarning=null;
+    try {
+      const rawUrl=new URL("https://api.etimeoffice.com/api/DownloadPunchDataMCID");
+      rawUrl.searchParams.set("Empcode","ALL");
+      rawUrl.searchParams.set("FromDate",dateForProvider(date)+"_00:00");
+      rawUrl.searchParams.set("ToDate",dateForProvider(date)+"_23:59");
+      const rawProvider=await requestJson(rawUrl.toString(),{headers:{Authorization:"Basic "+basic,"Content-Type":"application/json",Accept:"application/json"}});
+      const rawRows=Array.isArray(rawProvider?.PunchData)?rawProvider.PunchData:[];
+      const rawError=rawProvider?.Error||rawProvider?.error||rawProvider?.Message||rawProvider?.message;
+      if(rawError&&!rawRows.length) throw new Error(String(rawError));
+      rawPunchRecords=rawRows.length;
+      const dailyCodes=new Set(rows.map(x=>String(x.Empcode||"").trim().toUpperCase()).filter(Boolean));
+      const missingCodes=[...new Set(rawRows.map(x=>String(x.Empcode||"").trim()).filter(Boolean))]
+        .filter(code=>!EXCLUDED.has(code.toUpperCase())&&!dailyCodes.has(code.toUpperCase()));
+      const recovered=await Promise.all(missingCodes.slice(0,100).map(async code=>{
+        const oneUrl=new URL("https://api.etimeoffice.com/api/DownloadInOutPunchData");
+        oneUrl.searchParams.set("Empcode",code);
+        oneUrl.searchParams.set("FromDate",dateForProvider(date));
+        oneUrl.searchParams.set("ToDate",dateForProvider(date));
+        const one=await requestJson(oneUrl.toString(),{headers:{Authorization:"Basic "+basic,"Content-Type":"application/json",Accept:"application/json"}});
+        const oneRows=Array.isArray(one?.InOutPunchData)?one.InOutPunchData:[];
+        return oneRows.filter(x=>String(x.Empcode||"").trim().toUpperCase()===code.toUpperCase());
+      }));
+      for(const recoveredRows of recovered) {
+        for(const recoveredRow of recoveredRows) {
+          const code=String(recoveredRow.Empcode||"").trim().toUpperCase();
+          if(!dailyCodes.has(code)) { rows.push(recoveredRow); dailyCodes.add(code); recoveredFromRawPunches++; }
+        }
+      }
+    } catch(error) {
+      rawPunchFallbackWarning=error?.message||"Raw punch fallback was unavailable.";
+      console.error("E-Timeoffice raw punch fallback failed:",rawPunchFallbackWarning);
+    }
     const [employees,assignments,existing]=await Promise.all([
       requestJson(SUPABASE_URL+"/rest/v1/regular_employees?select=id,employee_code,employee_name,is_active&is_active=eq.true",{headers:access.headers}),
       requestJson(SUPABASE_URL+"/rest/v1/regular_employee_project_assignments?select=employee_id,project_id,effective_from,effective_to,is_active&is_active=eq.true&and=(or(effective_from.is.null,effective_from.lte."+date+"),or(effective_to.is.null,effective_to.gte."+date+"))",{headers:access.headers}),
@@ -83,7 +121,7 @@ export default async function handler(req, res) {
         inserted++;
       }
     }
-    return res.status(200).json({ok:true,date,providerRecords:rows.length,excludedAdministrators,newlyStaged:inserted,refreshedPending:refreshed,protectedReviewedOrIgnored:protectedRows,unmatchedEmployees,missingProject,assignmentConflicts,attendanceWritten:false,payrollChanged:false});
+    return res.status(200).json({ok:true,date,providerRecords:rows.length,rawPunchRecords,recoveredFromRawPunches,rawPunchFallbackWarning,excludedAdministrators,newlyStaged:inserted,refreshedPending:refreshed,protectedReviewedOrIgnored:protectedRows,unmatchedEmployees,missingProject,assignmentConflicts,attendanceWritten:false,payrollChanged:false});
   } catch(error) {
     console.error("E-Timeoffice manual sync failed:",error?.message||"unknown error");
     return res.status(500).json({error:error?.message||"Device sync failed. Check server logs."});
