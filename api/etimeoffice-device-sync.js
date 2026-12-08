@@ -98,6 +98,40 @@ export default async function handler(req, res) {
       requestJson(SUPABASE_URL+"/rest/v1/etimeoffice_attendance_imports?select=id,employee_code,import_status&attendance_date=eq."+date,{headers:access.headers})
     ]);
     const byCode=new Map(); for(const e of employees){const k=String(e.employee_code||"").trim().toUpperCase();if(!byCode.has(k))byCode.set(k,[]);byCode.get(k).push(e);}
+
+    // Final completeness check: the provider's ALL endpoint can omit individual
+    // employees even though their machine punches exist. Query each still-missing
+    // assigned employee by code and stage only rows with a real IN or OUT punch.
+    let checkedIndividualCodes=0, recoveredByIndividualLookup=0, individualLookupFailures=0;
+    const currentCodes=new Set(rows.map(x=>String(x.Empcode||"").trim().toUpperCase()).filter(Boolean));
+    const eligibleMissing=[...byCode.entries()]
+      .filter(([code,match])=>code&&!EXCLUDED.has(code)&&match.length===1&&!currentCodes.has(code))
+      .filter(([code,match])=>(assignments||[]).some(a=>a.employee_id===match[0].id))
+      .slice(0,150);
+    const individualHeaders={Authorization:"Basic "+basic,"Content-Type":"application/json",Accept:"application/json"};
+    for(let offset=0;offset<eligibleMissing.length;offset+=10){
+      const batch=eligibleMissing.slice(offset,offset+10);
+      const results=await Promise.all(batch.map(async ([code])=>{
+        try{
+          const oneUrl=new URL("https://api.etimeoffice.com/api/DownloadInOutPunchData");
+          oneUrl.searchParams.set("Empcode",code);
+          oneUrl.searchParams.set("FromDate",dateForProvider(date));
+          oneUrl.searchParams.set("ToDate",dateForProvider(date));
+          const one=await requestJson(oneUrl.toString(),{headers:individualHeaders});
+          const oneRows=Array.isArray(one?.InOutPunchData)?one.InOutPunchData:[];
+          return {code,rows:oneRows.filter(p=>String(p.Empcode||"").trim().toUpperCase()===code&&
+            [p.INTime,p.OUTTime].some(v=>v!=null&&!["","--:--","00:00"].includes(String(v).trim())))};
+        }catch(error){return {code,rows:[],error:error?.message||"lookup failed"};}
+      }));
+      checkedIndividualCodes+=results.length;
+      for(const result of results){
+        if(result.error)individualLookupFailures++;
+        for(const recovered of result.rows){
+          const code=String(recovered.Empcode||"").trim().toUpperCase();
+          if(!currentCodes.has(code)){rows.push(recovered);currentCodes.add(code);recoveredByIndividualLookup++;}
+        }
+      }
+    }
     const byEmployee=new Map();for(const a of assignments){if(!byEmployee.has(a.employee_id))byEmployee.set(a.employee_id,[]);byEmployee.get(a.employee_id).push(a);}
     const existingByCode=new Map((existing||[]).map(x=>[String(x.employee_code).trim().toUpperCase(),x]));
     let inserted=0, refreshed=0, protectedRows=0, excludedAdministrators=0, unmatchedEmployees=0, missingProject=0, assignmentConflicts=0;
@@ -121,7 +155,7 @@ export default async function handler(req, res) {
         inserted++;
       }
     }
-    return res.status(200).json({ok:true,date,providerRecords:rows.length,rawPunchRecords,recoveredFromRawPunches,rawPunchFallbackWarning,excludedAdministrators,newlyStaged:inserted,refreshedPending:refreshed,protectedReviewedOrIgnored:protectedRows,unmatchedEmployees,missingProject,assignmentConflicts,attendanceWritten:false,payrollChanged:false});
+    return res.status(200).json({ok:true,date,providerRecords:rows.length,rawPunchRecords,recoveredFromRawPunches,rawPunchFallbackWarning,checkedIndividualCodes,recoveredByIndividualLookup,individualLookupFailures,excludedAdministrators,newlyStaged:inserted,refreshedPending:refreshed,protectedReviewedOrIgnored:protectedRows,unmatchedEmployees,missingProject,assignmentConflicts,attendanceWritten:false,payrollChanged:false});
   } catch(error) {
     console.error("E-Timeoffice manual sync failed:",error?.message||"unknown error");
     return res.status(500).json({error:error?.message||"Device sync failed. Check server logs."});
