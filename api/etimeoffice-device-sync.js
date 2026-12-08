@@ -70,7 +70,8 @@ export default async function handler(req, res) {
       const rawError=rawProvider?.Error||rawProvider?.error||rawProvider?.Message||rawProvider?.message;
       if(rawError&&!rawRows.length) throw new Error(String(rawError));
       rawPunchRecords=rawRows.length;
-      const dailyCodes=new Set(rows.map(x=>String(x.Empcode||"").trim().toUpperCase()).filter(Boolean));
+      const hasUsablePunch=p=>[p?.INTime,p?.OUTTime].some(v=>v!=null&&!["","--:--","00:00"].includes(String(v).trim()));
+      const dailyCodes=new Set(rows.filter(hasUsablePunch).map(x=>String(x.Empcode||"").trim().toUpperCase()).filter(Boolean));
       const missingCodes=[...new Set(rawRows.map(x=>String(x.Empcode||"").trim()).filter(Boolean))]
         .filter(code=>!EXCLUDED.has(code.toUpperCase())&&!dailyCodes.has(code.toUpperCase()));
       const recovered=await Promise.all(missingCodes.slice(0,100).map(async code=>{
@@ -103,7 +104,8 @@ export default async function handler(req, res) {
     // employees even though their machine punches exist. Query each still-missing
     // assigned employee by code and stage only rows with a real IN or OUT punch.
     let checkedIndividualCodes=0, recoveredByIndividualLookup=0, individualLookupFailures=0;
-    const currentCodes=new Set(rows.map(x=>String(x.Empcode||"").trim().toUpperCase()).filter(Boolean));
+    const hasUsablePunch=p=>[p?.INTime,p?.OUTTime].some(v=>v!=null&&!["","--:--","00:00"].includes(String(v).trim()));
+    const currentCodes=new Set(rows.filter(hasUsablePunch).map(x=>String(x.Empcode||"").trim().toUpperCase()).filter(Boolean));
     const eligibleMissing=[...byCode.entries()]
       .filter(([code,match])=>code&&!EXCLUDED.has(code)&&match.length===1&&!currentCodes.has(code))
       .filter(([code,match])=>(assignments||[]).some(a=>a.employee_id===match[0].id))
@@ -128,7 +130,9 @@ export default async function handler(req, res) {
         if(result.error)individualLookupFailures++;
         for(const recovered of result.rows){
           const code=String(recovered.Empcode||"").trim().toUpperCase();
-          if(!currentCodes.has(code)){rows.push(recovered);currentCodes.add(code);recoveredByIndividualLookup++;}
+          const existingIndex=rows.findIndex(p=>String(p.Empcode||"").trim().toUpperCase()===code);
+          if(existingIndex>=0)rows.splice(existingIndex,1);
+          rows.push(recovered);currentCodes.add(code);recoveredByIndividualLookup++;
         }
       }
     }
