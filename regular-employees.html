@@ -947,7 +947,7 @@ async function syncETimeofficeDevice(silent=false){
  try{
   const response=await fetch('/api/etimeoffice-device-sync',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({date})});
   const data=await response.json();if(!response.ok)throw new Error(data.error||'Device sync failed.');
-  result.textContent='Device returned '+data.providerRecords+' record(s): '+data.newlyStaged+' new, '+data.refreshedPending+' refreshed. Reviewed / ignored records protected.';
+  result.textContent='Device returned '+data.providerRecords+' daily record(s): '+data.newlyStaged+' new, '+data.refreshedPending+' refreshed. Raw punch records: '+Number(data.rawPunchRecords||0)+'. Recovered daily summaries: '+Number(data.recoveredFromRawPunches||0)+'. Reviewed / ignored records protected.'+(data.rawPunchFallbackWarning?' Raw punch fallback warning: '+data.rawPunchFallbackWarning:'');
   await loadETimeofficeReviewRows();if(!silent)msg('Device punches refreshed.','success');
  }catch(e){result.textContent='';msg(e.message,'error')}
  finally{button.disabled=false;button.textContent='Refresh Device Punches'}
