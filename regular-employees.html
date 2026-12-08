@@ -976,20 +976,14 @@ async function loadETimeofficeReviewRows(){
   const saved=rows.filter(r=>r.attendance_exists).length;
   $('etimeReviewSummary').textContent=rows.length+' device record(s) · '+present+' present punch(es) · '+saved+' attendance record(s) saved. Normal attendance is finalised automatically at 2:00 AM IST; no HR approval is needed.';
   const labourTypes=['Barbender','Carpenter','Mason','Helper'];
-  const labourCards='<div class="stats" style="grid-template-columns:repeat(4,minmax(0,1fr));margin:14px 0">'+labourTypes.map(type=>{const count=new Set(presentRows.filter(r=>String(r.nature_of_work||'').trim().toLowerCase()===type.toLowerCase()&&r.employee_id).map(r=>r.employee_id)).size;return '<div class="stat"><span>'+type+'</span><strong>'+count+'</strong></div>';}).join('')+'</div>';
-  $('etimeReviewRows').innerHTML=labourCards+rows.map(r=>{
-   const labels={pending_review:'Awaiting automatic finalisation / exception',unmatched_employee:'Unmatched employee',missing_project:'Missing project assignment',duplicate_conflict:'Multiple project assignments',reviewed:'Processed',ignored:'Ignored'};
-   const parseTime=v=>{if(!v)return null;const m=String(v).match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i);if(!m)return null;let h=+m[1],min=+m[2];if(m[3]){if(m[3].toUpperCase()==='PM'&&h<12)h+=12;if(m[3].toUpperCase()==='AM'&&h===12)h=0;}return h*60+min;};
-   const im=parseTime(r.in_time),om=parseTime(r.out_time),mins=im!==null&&om!==null&&om>im?om-im:null,att=mins===null?'Pending punch':mins>=570?'Full Day':mins>=240?'Half Day':'Under 4 hours - exception',ot=om===null?'Pending OUT':(Math.max(0,om-1080)/60).toFixed(2)+' hrs';
-   let detail='';
-   if(r.attendance_exists)detail='<div class="notice">Attendance is already saved in the attendance register.</div>';
-   else if(r.import_status==='pending_review'&&mins!==null&&mins<240)detail='<div class="notice">Under 4 hours: not eligible for automatic attendance finalisation. This record remains an exception; no attendance has been written.</div>';
-   else if(r.import_status==='pending_review')detail='<div class="notice">Not yet finalised. The 2:00 AM job should save matched completed punches automatically. If this is a previous date, check the employee Labour Type and project Activity Code mapping.</div>';
-   else if(r.import_status==='unmatched_employee')detail='<div class="notice">Employee code did not match one active employee record. Correct the employee master mapping.</div>';
-   else if(r.import_status==='missing_project'||r.import_status==='duplicate_conflict')detail='<div class="notice">Project assignment must be corrected before attendance can be saved.</div>';
-   const activity=(r.activity_options||[]).find(x=>x.id===r.suggested_activity_code_id);
-   return '<div class="panel"><div class="heading"><div><b>'+esc(r.employee_name||'Unknown employee')+'</b></div></div><div class="stats"><div class="stat">Project<strong>'+esc(r.project_id?projectName(r.project_id):'Not assigned')+'</strong></div><div class="stat">IN<strong>'+esc(r.in_time||'—')+'</strong></div><div class="stat">OUT<strong>'+esc(r.out_time||'—')+'</strong></div><div class="stat">Work time<strong>'+esc(r.work_time||'—')+'</strong></div><div class="stat">OT<strong>'+esc(ot)+'</strong></div></div></div>';
-  }).join('')||'<div class="panel empty">No device punches found for this date. Use Refresh Device Punches to fetch the latest data.</div>';
+  const uniquePresentIds=new Set(presentRows.filter(r=>r.employee_id).map(r=>r.employee_id));
+  const labourCards='<div class="stats" style="grid-template-columns:repeat(5,minmax(0,1fr));margin:14px 0">'+labourTypes.map(type=>{const count=new Set(presentRows.filter(r=>String(r.nature_of_work||'').trim().toLowerCase()===type.toLowerCase()&&r.employee_id).map(r=>r.employee_id)).size;return '<div class="stat"><span>'+type+'</span><strong>'+count+'</strong></div>';}).join('')+'<div class="stat"><span>Total Present Labour</span><strong>'+uniquePresentIds.size+'</strong></div></div>';
+  const parseTime=v=>{if(!v)return null;const m=String(v).match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i);if(!m)return null;let h=+m[1],min=+m[2];if(m[3]){if(m[3].toUpperCase()==='PM'&&h<12)h+=12;if(m[3].toUpperCase()==='AM'&&h===12)h=0;}return h*60+min;};
+  const reviewRows=rows.map(r=>{
+   const om=parseTime(r.out_time),ot=om===null?'Pending OUT':(Math.max(0,om-1080)/60).toFixed(2)+' hrs';
+   return '<tr><td><b>'+esc(r.employee_name||'Unknown employee')+'</b></td><td>'+esc(r.nature_of_work||'—')+'</td><td>'+esc(r.project_id?projectName(r.project_id):'Not assigned')+'</td><td>'+esc(r.in_time||'—')+'</td><td>'+esc(r.out_time||'—')+'</td><td>'+esc(r.work_time||'00:00')+'</td><td>'+esc(ot)+'</td></tr>';
+  }).join('');
+  $('etimeReviewRows').innerHTML=labourCards+(reviewRows?'<div class="tablewrap"><table style="min-width:850px"><thead><tr><th>Employee</th><th>Labour Type</th><th>Project</th><th>IN</th><th>OUT</th><th>Work time</th><th>OT</th></tr></thead><tbody>'+reviewRows+'</tbody></table></div>':'<div class="panel empty">No device punches found for this date. Use Refresh Device Punches to fetch the latest data.</div>');
  }catch(e){$('etimeReviewRows').innerHTML='<div class="panel message show error">'+esc(e.message)+'</div>'}
 }
 async function decideETimeofficeImport(id,decision){
