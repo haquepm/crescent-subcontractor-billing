@@ -73,10 +73,51 @@ export default async function handler(req, res) {
       console.error("E-Timeoffice daily download failed:", providerResponse.status);
       return res.status(502).json({ error: "E-Timeoffice daily download failed.", providerStatus: providerResponse.status });
     }
-    const providerRows = Array.isArray(provider.InOutPunchData) ? provider.InOutPunchData : [];
+    let providerRows = Array.isArray(provider.InOutPunchData) ? provider.InOutPunchData : [];
     const providerError = provider.Error || provider.error || provider.Message || provider.message;
     if (providerError && !providerRows.length) {
       return res.status(502).json({ error: "E-Timeoffice returned an error message.", providerMessage: String(providerError) });
+    }
+    // Keep raw machine punches as a recovery source when the ALL daily-summary
+    // endpoint omits an employee who is visible in the device notification panel.
+    let rawPunchRecords = 0, recoveredFromRawPunches = 0, rawPunchFallbackWarning = null;
+    const hasUsablePunch = row => [row?.INTime,row?.OUTTime].some(v => v != null && !["","--:--","00:00"].includes(String(v).trim()));
+    try {
+      const rawUrl = new URL("https://api.etimeoffice.com/api/DownloadPunchDataMCID");
+      rawUrl.searchParams.set("Empcode","ALL");
+      rawUrl.searchParams.set("FromDate",apiDate(date)+"_00:00");
+      rawUrl.searchParams.set("ToDate",apiDate(date)+"_23:59");
+      const rawResponse = await fetch(rawUrl, { headers: { Authorization:"Basic "+authValue, "Content-Type":"application/json", Accept:"application/json" } });
+      const rawText = await rawResponse.text();
+      let rawProvider; try { rawProvider = JSON.parse(rawText); } catch { rawProvider = null; }
+      if (!rawResponse.ok || !rawProvider) throw new Error("Raw punch endpoint returned HTTP "+rawResponse.status);
+      const rawRows = Array.isArray(rawProvider.PunchData) ? rawProvider.PunchData : [];
+      const rawError = rawProvider.Error || rawProvider.error || rawProvider.Message || rawProvider.message;
+      if (rawError && !rawRows.length) throw new Error(String(rawError));
+      rawPunchRecords = rawRows.length;
+      const known = new Set(providerRows.filter(hasUsablePunch).map(x=>String(x.Empcode||"").trim().toUpperCase()));
+      const missingCodes = [...new Set(rawRows.map(x=>String(x.Empcode||"").trim()).filter(Boolean))]
+        .filter(code=>!EXCLUDED_EMPLOYEE_CODES.has(code.toUpperCase())&&!known.has(code.toUpperCase()));
+      for (let offset=0; offset<Math.min(missingCodes.length,150); offset+=10) {
+        const batch=missingCodes.slice(offset,offset+10);
+        const recovered=await Promise.all(batch.map(async code=>{
+          const oneUrl=new URL("https://api.etimeoffice.com/api/DownloadInOutPunchData");
+          oneUrl.searchParams.set("Empcode",code); oneUrl.searchParams.set("FromDate",apiDate(date)); oneUrl.searchParams.set("ToDate",apiDate(date));
+          const response=await fetch(oneUrl,{headers:{Authorization:"Basic "+authValue,"Content-Type":"application/json",Accept:"application/json"}});
+          const body=await response.text(); let data; try{data=JSON.parse(body)}catch{data=null}
+          if(!response.ok||!data) return [];
+          return (Array.isArray(data.InOutPunchData)?data.InOutPunchData:[]).filter(x=>String(x.Empcode||"").trim().toUpperCase()===code.toUpperCase()&&hasUsablePunch(x));
+        }));
+        for(const group of recovered) for(const row of group) {
+          const code=String(row.Empcode||"").trim().toUpperCase();
+          const index=providerRows.findIndex(x=>String(x.Empcode||"").trim().toUpperCase()===code);
+          if(index>=0) providerRows.splice(index,1);
+          providerRows.push(row); known.add(code); recoveredFromRawPunches++;
+        }
+      }
+    } catch(error) {
+      rawPunchFallbackWarning=error?.message||"Raw punch fallback unavailable.";
+      console.error("E-Timeoffice scheduled raw punch fallback failed:",rawPunchFallbackWarning);
     }
 
     const [employeeRows, assignmentRows] = await Promise.all([
@@ -93,6 +134,32 @@ export default async function handler(req, res) {
     for (const assignment of assignmentRows) {
       if (!assignmentsByEmployee.has(assignment.employee_id)) assignmentsByEmployee.set(assignment.employee_id, []);
       assignmentsByEmployee.get(assignment.employee_id).push(assignment);
+    }
+    // A daily summary may be absent even though the machine has raw punches.
+    // Query every still-missing active employee with one valid project assignment.
+    const usableCodes = new Set(providerRows.filter(hasUsablePunch).map(x=>String(x.Empcode||"").trim().toUpperCase()));
+    const missingAssigned = [...employeesByCode.entries()]
+      .filter(([code,list])=>code&&!EXCLUDED_EMPLOYEE_CODES.has(code)&&list.length===1&&!usableCodes.has(code))
+      .filter(([code,list])=>(assignmentsByEmployee.get(list[0].id)||[]).length===1)
+      .slice(0,150);
+    for(let offset=0;offset<missingAssigned.length;offset+=10) {
+      const batch=missingAssigned.slice(offset,offset+10);
+      const recovered=await Promise.all(batch.map(async ([code])=>{
+        try {
+          const oneUrl=new URL("https://api.etimeoffice.com/api/DownloadInOutPunchData");
+          oneUrl.searchParams.set("Empcode",code); oneUrl.searchParams.set("FromDate",apiDate(date)); oneUrl.searchParams.set("ToDate",apiDate(date));
+          const response=await fetch(oneUrl,{headers:{Authorization:"Basic "+authValue,"Content-Type":"application/json",Accept:"application/json"}});
+          const body=await response.text(); let data; try{data=JSON.parse(body)}catch{data=null}
+          if(!response.ok||!data) return [];
+          return (Array.isArray(data.InOutPunchData)?data.InOutPunchData:[]).filter(x=>String(x.Empcode||"").trim().toUpperCase()===code.toUpperCase()&&hasUsablePunch(x));
+        } catch { return []; }
+      }));
+      for(const group of recovered) for(const row of group) {
+        const code=String(row.Empcode||"").trim().toUpperCase();
+        const index=providerRows.findIndex(x=>String(x.Empcode||"").trim().toUpperCase()===code);
+        if(index>=0) providerRows.splice(index,1);
+        providerRows.push(row); usableCodes.add(code); recoveredFromRawPunches++;
+      }
     }
 
     const staged = [];
@@ -186,21 +253,27 @@ export default async function handler(req, res) {
       ? await supabaseGet("regular_activity_codes?select=id,project_id,activity_code,activity_name&is_active=eq.true&project_id=in.(" + activityProjectIds.join(",") + ")", dbSecret)
       : [];
     const normalize = value => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const mappedActivity = nature => {
+      const key=normalize(nature);
+      if(["barbender","barbender"].includes(key)) return "reinforcement";
+      if(key==="carpenter") return "shutteringandstagging";
+      if(key==="mason") return "brickblockmasonry";
+      return null; // Helper / Site Engineer activity is selected manually by HR.
+    };
     const autoCreated = [];
     const exceptions = [];
     for (const item of pendingRows) {
       const employee = employeeRows.find(x => x.id === item.employee_id);
+      const mappedName = mappedActivity(employee?.nature_of_work);
       const activities = activityRows.filter(x => x.project_id === item.project_id);
-      const nature = normalize(employee?.nature_of_work);
-      const matches = activities.filter(x => normalize(x.activity_name) === nature || normalize(x.activity_code) === nature);
+      const mappedMatches = mappedName ? activities.filter(x => normalize(x.activity_name) === mappedName) : [];
+      const selectedActivity = mappedMatches.length === 1 ? mappedMatches[0] : null;
       if (!item.in_time || !item.out_time || item.in_time === "--:--" || item.out_time === "--:--") {
         exceptions.push({ employee_code: item.employee_code, reason: "Missing IN/OUT punch" });
         continue;
       }
-      if (matches.length !== 1) {
-        exceptions.push({ employee_code: item.employee_code, reason: matches.length ? "Nature of Work matches multiple activity codes" : "No exact Activity Code match for Nature of Work" });
-        continue;
-      }
+      // Mapped trades use their standard activity. Helper/Site Engineer and any
+      // unmatched trade are saved without an activity code for HR to complete later.
       try {
         const response = await fetch(SUPABASE_URL + "/rest/v1/rpc/approve_etimeoffice_attendance", {
           method: "POST",
@@ -208,8 +281,10 @@ export default async function handler(req, res) {
           body: JSON.stringify({
             p_import_id: item.id,
             p_attendance_type: null,
-            p_activity_code_id: matches[0].id,
-            p_review_note: "Automatically created by 2:00 AM E-Timeoffice sync. Activity code matched to employee Nature of Work.",
+            p_activity_code_id: selectedActivity?.id || null,
+            p_review_note: selectedActivity
+              ? "Automatically created by 2:00 AM IST sync. Standard activity mapped from Nature of Work: " + employee?.nature_of_work + " → " + selectedActivity.activity_name + "."
+              : "Automatically created by 2:00 AM IST sync without activity code. HR must assign activity manually.",
             p_reviewed_by: systemActorId
           })
         });
@@ -218,7 +293,7 @@ export default async function handler(req, res) {
           exceptions.push({ employee_code: item.employee_code, reason: "Attendance not created: " + resultText.slice(0, 250) });
           continue;
         }
-        autoCreated.push({ employee_code: item.employee_code, result: JSON.parse(resultText) });
+        autoCreated.push({ employee_code: item.employee_code, activity: selectedActivity?.activity_name || "HR manual assignment", result: JSON.parse(resultText) });
       } catch (error) {
         exceptions.push({ employee_code: item.employee_code, reason: "Attendance creation failed: " + String(error?.message || error) });
       }
@@ -228,6 +303,9 @@ export default async function handler(req, res) {
       ok: true,
       date,
       providerRecords: providerRows.length,
+      rawPunchRecords,
+      recoveredFromRawPunches,
+      rawPunchFallbackWarning,
       excludedAdministrators,
       eligibleForAutoCreation: staged.filter(x => x.import_status === "pending_review").length,
       unmatchedEmployees: staged.filter(x => x.import_status === "unmatched_employee").length,
