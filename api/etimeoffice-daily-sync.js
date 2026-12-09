@@ -305,12 +305,12 @@ export default async function handler(req, res) {
       const names=mappedActivity(employee?.nature_of_work);
       const activityCandidates=names?activityRows.filter(x=>x.project_id===item.project_id&&names.includes(normalize(x.activity_name))):[];
       const selectedActivity=activityCandidates.length===1?activityCandidates[0]:null;
-      const overtimeHours=Math.round(Math.max(0,outMinutes-18*60)/60*100)/100;
+      const overtimeHours=Math.round(Math.max(0,duration-570)/60*100)/100;
       const attendanceType=duration>=570?"full_day":"half_day";
       const payload={
         employee_id:item.employee_id,project_id:item.project_id,attendance_date:date,
         attendance_type:attendanceType,overtime_hours:overtimeHours,sunday_extra:0,other_amount:0,
-        remarks:"E-Timeoffice automatic sync: IN "+item.in_time+", OUT "+item.out_time+", Work time "+(item.work_time||"—")+". Shift 08:30-18:00; no lunch deduction; OT after 18:00.",
+        remarks:"E-Timeoffice automatic sync: IN "+item.in_time+", OUT "+item.out_time+", Work time "+(item.work_time||"—")+". Shift duration threshold 09:30; OT only after 570 completed punch minutes.",
         created_by:systemActorId,activity_code_id:selectedActivity?.id||null
       };
       const write=await fetch(SUPABASE_URL+"/rest/v1/regular_employee_attendance",{
