@@ -241,8 +241,9 @@ export default async function handler(req, res) {
         inserted++;
       }
     }
-    // Automatically create attendance for newly staged, fully matched punches.
-    // The configured system actor is an active Crescent administrator used only for created_by audit attribution.
+    // Finalise complete, matched punches directly through the service-role REST API.
+    // This avoids relying on an RPC auth.role() claim that can differ for Supabase
+    // secret API keys. Short-duration and incomplete punches remain visible for HR review.
     const systemActorId = "907ef723-9196-42d3-98e7-22bffc156f47";
     const pendingRows = await supabaseGet(
       "etimeoffice_attendance_imports?select=id,employee_code,employee_id,project_id,in_time,out_time,work_time,attendance_date,import_status&attendance_date=eq." + date + "&import_status=eq.pending_review",
@@ -255,48 +256,85 @@ export default async function handler(req, res) {
     const normalize = value => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
     const mappedActivity = nature => {
       const key=normalize(nature);
-      if(["barbender","barbender"].includes(key)) return "reinforcement";
-      if(key==="carpenter") return "shutteringandstagging";
-      if(key==="mason") return "brickblockmasonry";
-      return null; // Helper / Site Engineer activity is selected manually by HR.
+      if(key==="barbender" || key==="barbender") return ["reinforcement"];
+      if(key==="carpenter") return ["shutteringandstagging","shutteringandscaffolding","shutteringandstaging"];
+      if(key==="mason") return ["blockwork","brickblockmasonry","blockmasonry"];
+      return null; // Helper / Site Engineer: HR assigns activity manually.
     };
     const autoCreated = [];
     const exceptions = [];
     for (const item of pendingRows) {
       const employee = employeeRows.find(x => x.id === item.employee_id);
-      const mappedName = mappedActivity(employee?.nature_of_work);
-      const activities = activityRows.filter(x => x.project_id === item.project_id);
-      const mappedMatches = mappedName ? activities.filter(x => normalize(x.activity_name) === mappedName) : [];
-      const selectedActivity = mappedMatches.length === 1 ? mappedMatches[0] : null;
-      if (!item.in_time || !item.out_time || item.in_time === "--:--" || item.out_time === "--:--") {
-        exceptions.push({ employee_code: item.employee_code, reason: "Missing IN/OUT punch" });
+      if (!item.employee_id || !item.project_id) {
+        exceptions.push({employee_code:item.employee_code,reason:"Employee or project assignment is missing"});
         continue;
       }
-      // Mapped trades use their standard activity. Helper/Site Engineer and any
-      // unmatched trade are saved without an activity code for HR to complete later.
-      try {
-        const response = await fetch(SUPABASE_URL + "/rest/v1/rpc/approve_etimeoffice_attendance", {
-          method: "POST",
-          headers: { apikey: dbSecret, Authorization: "Bearer " + dbSecret, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            p_import_id: item.id,
-            p_attendance_type: null,
-            p_activity_code_id: selectedActivity?.id || null,
-            p_review_note: selectedActivity
-              ? "Automatically created by 2:00 AM IST sync. Standard activity mapped from Nature of Work: " + employee?.nature_of_work + " → " + selectedActivity.activity_name + "."
-              : "Automatically created by 2:00 AM IST sync without activity code. HR must assign activity manually.",
-            p_reviewed_by: systemActorId
-          })
-        });
-        const resultText = await response.text();
-        if (!response.ok) {
-          exceptions.push({ employee_code: item.employee_code, reason: "Attendance not created: " + resultText.slice(0, 250) });
-          continue;
-        }
-        autoCreated.push({ employee_code: item.employee_code, activity: selectedActivity?.activity_name || "HR manual assignment", result: JSON.parse(resultText) });
-      } catch (error) {
-        exceptions.push({ employee_code: item.employee_code, reason: "Attendance creation failed: " + String(error?.message || error) });
+      if (!item.in_time || !item.out_time || ["--:--",""].includes(item.in_time) || ["--:--",""].includes(item.out_time)) {
+        exceptions.push({ employee_code: item.employee_code, reason: "Missing IN/OUT punch; awaiting OUT punch." });
+        continue;
       }
+      const toMinutes = value => {
+        const match=String(value).match(/^(\\d{1,2}):(\\d{2})/);
+        if(!match) return null;
+        const h=Number(match[1]),m=Number(match[2]);
+        return h<=23&&m<=59?h*60+m:null;
+      };
+      const inMinutes=toMinutes(item.in_time), outMinutes=toMinutes(item.out_time);
+      if(inMinutes===null||outMinutes===null||outMinutes<=inMinutes) {
+        exceptions.push({employee_code:item.employee_code,reason:"Invalid IN/OUT time; HR review required."});
+        continue;
+      }
+      const duration=outMinutes-inMinutes;
+      if(duration<240) {
+        exceptions.push({employee_code:item.employee_code,reason:"Work duration below 4 hours; retained for HR exception review."});
+        continue;
+      }
+      const existing = await supabaseGet(
+        "regular_employee_attendance?select=id&employee_id=eq."+item.employee_id+"&attendance_date=eq."+date,
+        dbSecret
+      );
+      if(existing.length) {
+        const patch=await fetch(SUPABASE_URL+"/rest/v1/etimeoffice_attendance_imports?id=eq."+item.id,{
+          method:"PATCH",headers:{apikey:dbSecret,Authorization:"Bearer "+dbSecret,"Content-Type":"application/json",Prefer:"return=minimal"},
+          body:JSON.stringify({import_status:"reviewed",reviewed_by:systemActorId,reviewed_at:new Date().toISOString(),review_note:"Attendance already exists ("+existing[0].id+"); duplicate import safely closed."})
+        });
+        if(!patch.ok) exceptions.push({employee_code:item.employee_code,reason:"Existing attendance found but import status could not be updated."});
+        else autoCreated.push({employee_code:item.employee_code,alreadyExists:true});
+        continue;
+      }
+      const names=mappedActivity(employee?.nature_of_work);
+      const activityCandidates=names?activityRows.filter(x=>x.project_id===item.project_id&&names.includes(normalize(x.activity_name))):[];
+      const selectedActivity=activityCandidates.length===1?activityCandidates[0]:null;
+      const overtimeHours=Math.round(Math.max(0,outMinutes-18*60)/60*100)/100;
+      const attendanceType=duration>=570?"full_day":"half_day";
+      const payload={
+        employee_id:item.employee_id,project_id:item.project_id,attendance_date:date,
+        attendance_type:attendanceType,overtime_hours:overtimeHours,sunday_extra:0,other_amount:0,
+        remarks:"E-Timeoffice automatic sync: IN "+item.in_time+", OUT "+item.out_time+", Work time "+(item.work_time||"—")+". Shift 08:30-18:00; no lunch deduction; OT after 18:00.",
+        created_by:systemActorId,activity_code_id:selectedActivity?.id||null
+      };
+      const write=await fetch(SUPABASE_URL+"/rest/v1/regular_employee_attendance",{
+        method:"POST",headers:{apikey:dbSecret,Authorization:"Bearer "+dbSecret,"Content-Type":"application/json",Prefer:"return=representation"},
+        body:JSON.stringify(payload)
+      });
+      const writeText=await write.text();
+      if(!write.ok) {
+        exceptions.push({employee_code:item.employee_code,reason:"Attendance insert failed: "+writeText.slice(0,250)});
+        continue;
+      }
+      let insertedAttendance;try{insertedAttendance=JSON.parse(writeText)?.[0]}catch{insertedAttendance=null}
+      const note=selectedActivity
+        ?"Auto-finalised. "+employee?.nature_of_work+" mapped to "+selectedActivity.activity_name+"."
+        :"Auto-finalised without activity code; HR must assign activity manually.";
+      const mark=await fetch(SUPABASE_URL+"/rest/v1/etimeoffice_attendance_imports?id=eq."+item.id,{
+        method:"PATCH",headers:{apikey:dbSecret,Authorization:"Bearer "+dbSecret,"Content-Type":"application/json",Prefer:"return=minimal"},
+        body:JSON.stringify({import_status:"reviewed",reviewed_by:systemActorId,reviewed_at:new Date().toISOString(),review_note:note+" Attendance ID: "+(insertedAttendance?.id||"created")})
+      });
+      if(!mark.ok) {
+        exceptions.push({employee_code:item.employee_code,reason:"Attendance saved, but import review status update failed; verify before retry."});
+        continue;
+      }
+      autoCreated.push({employee_code:item.employee_code,attendance_type:attendanceType,overtime_hours:overtimeHours,activity:selectedActivity?.activity_name||"HR manual assignment"});
     }
 
     return res.status(200).json({
