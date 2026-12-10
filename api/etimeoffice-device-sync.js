@@ -70,6 +70,32 @@ export default async function handler(req, res) {
       const rawError=rawProvider?.Error||rawProvider?.error||rawProvider?.Message||rawProvider?.message;
       if(rawError&&!rawRows.length) throw new Error(String(rawError));
       rawPunchRecords=rawRows.length;
+      // Raw machine punches are the source of truth for the day's first IN and
+      // latest OUT. Employees may punch repeatedly; use earliest and latest
+      // chronological punches rather than the first OUT returned by summary.
+      const punchesByEmployee=new Map();
+      for(const punch of rawRows){
+        const code=String(punch.Empcode||"").trim().toUpperCase();
+        const stamp=String(punch.PunchDate||"").trim();
+        const match=stamp.match(/^(\\d{2})\\/(\\d{2})\\/(\\d{4}) (\\d{2}):(\\d{2}):(\\d{2})$/);
+        if(!code||!match||EXCLUDED.has(code))continue;
+        if(match[3]+"-"+match[2]+"-"+match[1]!==date)continue;
+        if(!punchesByEmployee.has(code))punchesByEmployee.set(code,[]);
+        punchesByEmployee.get(code).push({stamp,time:match[4]+":"+match[5]});
+      }
+      for(const [code,punches] of punchesByEmployee){
+        punches.sort((a,b)=>a.stamp.localeCompare(b.stamp));
+        const index=rows.findIndex(x=>String(x.Empcode||"").trim().toUpperCase()===code);
+        const existing=index>=0?rows[index]:null;
+        const first=punches[0],last=punches[punches.length-1];
+        const merged={
+          ...(existing||{}),Empcode:code,
+          INTime:first.time,
+          OUTTime:punches.length>1?last.time:(existing?.OUTTime||"--:--"),
+          Status:"P"
+        };
+        if(index>=0)rows[index]=merged;else rows.push(merged);
+      }
       // Preserve raw machine IN punches when the daily summary incorrectly reports Absent.
       // This is shared by the manual Refresh button and the scheduled importer.
       const rawByCode=new Map();
