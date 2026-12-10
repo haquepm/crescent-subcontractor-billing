@@ -274,7 +274,7 @@ export default async function handler(req, res) {
         continue;
       }
       const toMinutes = value => {
-        const match=String(value).match(/^(\\d{1,2}):(\\d{2})/);
+        const match=String(value).match(/^(\d{1,2}):(\d{2})/);
         if(!match) return null;
         const h=Number(match[1]),m=Number(match[2]);
         return h<=23&&m<=59?h*60+m:null;
@@ -305,7 +305,8 @@ export default async function handler(req, res) {
       const names=mappedActivity(employee?.nature_of_work);
       const activityCandidates=names?activityRows.filter(x=>x.project_id===item.project_id&&names.includes(normalize(x.activity_name))):[];
       const selectedActivity=activityCandidates.length===1?activityCandidates[0]:null;
-      const workedMinutes=toMinutes(item.work_time);\n      const overtimeHours=workedMinutes===null?0:Math.round(Math.max(0,workedMinutes-570)/60*100)/100;
+      const workedMinutes=toMinutes(item.work_time);
+      const overtimeHours=workedMinutes===null?0:Math.round(Math.max(0,workedMinutes-570)/60*100)/100;
       const attendanceType=duration>=570?"full_day":"half_day";
       const payload={
         employee_id:item.employee_id,project_id:item.project_id,attendance_date:date,
