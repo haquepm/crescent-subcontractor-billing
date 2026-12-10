@@ -260,8 +260,8 @@ module.exports = async function handler(req, res) {
       }
       const duration=outMinutes-inMinutes;
       const workedMinutes=toMinutes(item.work_time);
-      if(workedMinutes===null || workedMinutes<240) {
-        exceptions.push({employee_code:item.employee_code,reason:"E-Timeoffice WorkTime is missing or below 4 hours; retained for HR exception review."});
+      if(workedMinutes===null) {
+        exceptions.push({employee_code:item.employee_code,reason:"E-Timeoffice WorkTime is missing or invalid; retained for HR exception review."});
         continue;
       }
       const existing = await supabaseGet(
@@ -281,11 +281,11 @@ module.exports = async function handler(req, res) {
       const activityCandidates=names?activityRows.filter(x=>x.project_id===item.project_id&&names.includes(normalize(x.activity_name))):[];
       const selectedActivity=activityCandidates.length===1?activityCandidates[0]:null;
       const overtimeHours=workedMinutes===null?0:Math.round(Math.max(0,workedMinutes-570)/60*100)/100;
-      const attendanceType=workedMinutes>=570?"full_day":"half_day";
+      const attendanceType=workedMinutes>285?"full_day":"half_day";
       const payload={
         employee_id:item.employee_id,project_id:item.project_id,attendance_date:date,
         attendance_type:attendanceType,overtime_hours:overtimeHours,sunday_extra:0,other_amount:0,
-        remarks:"E-Timeoffice automatic sync: IN "+item.in_time+", OUT "+item.out_time+", Work time "+(item.work_time||"—")+". Shift duration threshold 09:30; OT only after 570 completed E-Timeoffice work-time minutes; provider WorkTime is authoritative.",
+        remarks:"E-Timeoffice automatic sync: IN "+item.in_time+", OUT "+item.out_time+", Work time "+(item.work_time||"—")+". Full-day attendance requires more than 04:45 completed E-Timeoffice WorkTime; otherwise half-day. OT only after 09:30 completed E-Timeoffice WorkTime; provider WorkTime is authoritative.",
         created_by:systemActorId,activity_code_id:selectedActivity?.id||null
       };
       const write=await fetch(SUPABASE_URL+"/rest/v1/regular_employee_attendance",{
