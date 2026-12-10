@@ -143,6 +143,29 @@ export default async function handler(req, res) {
       rawPunchFallbackWarning=error?.message||"Raw punch fallback was unavailable.";
       console.error("E-Timeoffice raw punch fallback failed:",rawPunchFallbackWarning);
     }
+    // Re-apply the raw machine punch aggregate AFTER individual daily-summary
+    // lookups. Those lookups can otherwise overwrite the latest raw OUT time.
+    const latestRawByCode=new Map();
+    for(const punch of rawRows){
+      const code=String(punch.Empcode||"").trim().toUpperCase();
+      const stamp=String(punch.PunchDate||"").trim();
+      const match=stamp.match(/^(\\d{2})\\/(\\d{2})\\/(\\d{4}) (\\d{2}):(\\d{2}):(\\d{2})$/);
+      if(!code||!match||EXCLUDED.has(code))continue;
+      if(match[3]+"-"+match[2]+"-"+match[1]!==date)continue;
+      if(!latestRawByCode.has(code))latestRawByCode.set(code,[]);
+      latestRawByCode.get(code).push({stamp,time:match[4]+":"+match[5]});
+    }
+    for(const [code,punches] of latestRawByCode){
+      punches.sort((a,b)=>a.stamp.localeCompare(b.stamp));
+      const index=rows.findIndex(x=>String(x.Empcode||"").trim().toUpperCase()===code);
+      const existingRow=index>=0?rows[index]:{};
+      rows[index>=0?index:rows.length]={
+        ...existingRow,Empcode:code,INTime:punches[0].time,
+        OUTTime:punches.length>1? punches[punches.length-1].time:(existingRow.OUTTime||"--:--"),
+        Status:"P"
+      };
+    }
+
     const [employees,assignments,existing]=await Promise.all([
       requestJson(SUPABASE_URL+"/rest/v1/regular_employees?select=id,employee_code,employee_name,is_active&is_active=eq.true",{headers:access.headers}),
       requestJson(SUPABASE_URL+"/rest/v1/regular_employee_project_assignments?select=employee_id,project_id,effective_from,effective_to,is_active&is_active=eq.true&and=(or(effective_from.is.null,effective_from.lte."+date+"),or(effective_to.is.null,effective_to.gte."+date+"))",{headers:access.headers}),
@@ -200,9 +223,18 @@ export default async function handler(req, res) {
       else if(empAssignments.length>1){status="duplicate_conflict";assignmentConflicts++;}
       const payload={attendance_date:date,employee_code:code,employee_name:safe(punch.Name),employee_id:employee?.id||null,project_id:assignment?.project_id||null,in_time:safe(punch.INTime),out_time:safe(punch.OUTTime),work_time:safe(punch.WorkTime),overtime:safe(punch.OverTime),provider_status:safe(punch.Status),provider_remark:safe(punch.Remark),raw_payload:punch,import_status:status,import_source:"etimeoffice"};
       const prior=existingByCode.get(code.toUpperCase());
-      if(prior && ["reviewed","ignored"].includes(prior.import_status)){protectedRows++;continue;}
+      if(prior && prior.import_status==="ignored"){protectedRows++;continue;}
       if(prior){
-        await requestJson(SUPABASE_URL+"/rest/v1/etimeoffice_attendance_imports?id=eq."+encodeURIComponent(prior.id)+"&import_status=in.(pending_review,unmatched_employee,missing_project,duplicate_conflict)",{method:"PATCH",headers:{...access.headers,"Content-Type":"application/json",Prefer:"return=minimal"},body:JSON.stringify(payload)});
+        // A reviewed record for today's date may already have been auto-created
+        // before the employee's final machine punch. Refresh its device times
+        // while preserving reviewed status and review metadata. Never reopen it.
+        const allowedStatuses=date===today
+          ? "(pending_review,unmatched_employee,missing_project,duplicate_conflict,reviewed)"
+          : "(pending_review,unmatched_employee,missing_project,duplicate_conflict)";
+        const patchPayload=prior.import_status==="reviewed"
+          ? {...payload,import_status:"reviewed"}
+          : payload;
+        const update=await requestJson(SUPABASE_URL+"/rest/v1/etimeoffice_attendance_imports?id=eq."+encodeURIComponent(prior.id)+"&import_status=in."+allowedStatuses,{method:"PATCH",headers:{...access.headers,"Content-Type":"application/json",Prefer:"return=minimal"},body:JSON.stringify(patchPayload)});
         refreshed++;
       } else {
         await requestJson(SUPABASE_URL+"/rest/v1/etimeoffice_attendance_imports",{method:"POST",headers:{...access.headers,"Content-Type":"application/json",Prefer:"return=minimal"},body:JSON.stringify(payload)});
