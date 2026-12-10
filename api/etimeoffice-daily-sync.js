@@ -38,7 +38,7 @@ async function supabaseGet(path, secret) {
   if (!r.ok) throw new Error("Supabase lookup failed (" + r.status + ")");
   return r.json();
 }
-export default async function handler(req, res) {
+module.exports = async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store, max-age=0");
   if (req.method !== "GET") {
     res.setHeader("Allow", "GET");
@@ -134,32 +134,6 @@ export default async function handler(req, res) {
     for (const assignment of assignmentRows) {
       if (!assignmentsByEmployee.has(assignment.employee_id)) assignmentsByEmployee.set(assignment.employee_id, []);
       assignmentsByEmployee.get(assignment.employee_id).push(assignment);
-    }
-    // A daily summary may be absent even though the machine has raw punches.
-    // Query every still-missing active employee with one valid project assignment.
-    const usableCodes = new Set(providerRows.filter(hasUsablePunch).map(x=>String(x.Empcode||"").trim().toUpperCase()));
-    const missingAssigned = [...employeesByCode.entries()]
-      .filter(([code,list])=>code&&!EXCLUDED_EMPLOYEE_CODES.has(code)&&list.length===1&&!usableCodes.has(code))
-      .filter(([code,list])=>(assignmentsByEmployee.get(list[0].id)||[]).length===1)
-      .slice(0,150);
-    for(let offset=0;offset<missingAssigned.length;offset+=10) {
-      const batch=missingAssigned.slice(offset,offset+10);
-      const recovered=await Promise.all(batch.map(async ([code])=>{
-        try {
-          const oneUrl=new URL("https://api.etimeoffice.com/api/DownloadInOutPunchData");
-          oneUrl.searchParams.set("Empcode",code); oneUrl.searchParams.set("FromDate",apiDate(date)); oneUrl.searchParams.set("ToDate",apiDate(date));
-          const response=await fetch(oneUrl,{headers:{Authorization:"Basic "+authValue,"Content-Type":"application/json",Accept:"application/json"}});
-          const body=await response.text(); let data; try{data=JSON.parse(body)}catch{data=null}
-          if(!response.ok||!data) return [];
-          return (Array.isArray(data.InOutPunchData)?data.InOutPunchData:[]).filter(x=>String(x.Empcode||"").trim().toUpperCase()===code.toUpperCase()&&hasUsablePunch(x));
-        } catch { return []; }
-      }));
-      for(const group of recovered) for(const row of group) {
-        const code=String(row.Empcode||"").trim().toUpperCase();
-        const index=providerRows.findIndex(x=>String(x.Empcode||"").trim().toUpperCase()===code);
-        if(index>=0) providerRows.splice(index,1);
-        providerRows.push(row); usableCodes.add(code); recoveredFromRawPunches++;
-      }
     }
 
     const staged = [];
@@ -285,8 +259,9 @@ export default async function handler(req, res) {
         continue;
       }
       const duration=outMinutes-inMinutes;
-      if(duration<240) {
-        exceptions.push({employee_code:item.employee_code,reason:"Work duration below 4 hours; retained for HR exception review."});
+      const workedMinutes=toMinutes(item.work_time);
+      if(workedMinutes===null || workedMinutes<240) {
+        exceptions.push({employee_code:item.employee_code,reason:"E-Timeoffice WorkTime is missing or below 4 hours; retained for HR exception review."});
         continue;
       }
       const existing = await supabaseGet(
@@ -305,9 +280,8 @@ export default async function handler(req, res) {
       const names=mappedActivity(employee?.nature_of_work);
       const activityCandidates=names?activityRows.filter(x=>x.project_id===item.project_id&&names.includes(normalize(x.activity_name))):[];
       const selectedActivity=activityCandidates.length===1?activityCandidates[0]:null;
-      const workedMinutes=toMinutes(item.work_time);
       const overtimeHours=workedMinutes===null?0:Math.round(Math.max(0,workedMinutes-570)/60*100)/100;
-      const attendanceType=duration>=570?"full_day":"half_day";
+      const attendanceType=workedMinutes>=570?"full_day":"half_day";
       const payload={
         employee_id:item.employee_id,project_id:item.project_id,attendance_date:date,
         attendance_type:attendanceType,overtime_hours:overtimeHours,sunday_extra:0,other_amount:0,
