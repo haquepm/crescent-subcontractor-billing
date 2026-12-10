@@ -60,13 +60,14 @@ export default async function handler(req, res) {
     // Use raw punches to identify only those missing employee codes, then request
     // each missing employee's daily summary individually. Never guess IN/OUT times.
     let rawPunchRecords=0, recoveredFromRawPunches=0, rawPunchFallbackWarning=null;
+    let rawRows=[];
     try {
       const rawUrl=new URL("https://api.etimeoffice.com/api/DownloadPunchDataMCID");
       rawUrl.searchParams.set("Empcode","ALL");
       rawUrl.searchParams.set("FromDate",dateForProvider(date)+"_00:00");
       rawUrl.searchParams.set("ToDate",dateForProvider(date)+"_23:59");
       const rawProvider=await requestJson(rawUrl.toString(),{headers:{Authorization:"Basic "+basic,"Content-Type":"application/json",Accept:"application/json"}});
-      const rawRows=Array.isArray(rawProvider?.PunchData)?rawProvider.PunchData:[];
+      rawRows=Array.isArray(rawProvider?.PunchData)?rawProvider.PunchData:[];
       const rawError=rawProvider?.Error||rawProvider?.error||rawProvider?.Message||rawProvider?.message;
       if(rawError&&!rawRows.length) throw new Error(String(rawError));
       rawPunchRecords=rawRows.length;
