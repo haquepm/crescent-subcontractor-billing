@@ -95,6 +95,32 @@ module.exports = async function handler(req, res) {
       const rawError = rawProvider.Error || rawProvider.error || rawProvider.Message || rawProvider.message;
       if (rawError && !rawRows.length) throw new Error(String(rawError));
       rawPunchRecords = rawRows.length;
+      // The raw machine log may contain repeated punches. Use the earliest
+      // punch as IN and the latest punch as OUT for each employee on this date.
+      // This keeps automatic 2 AM finalisation consistent with manual refresh.
+      const punchesByEmployee = new Map();
+      for (const punch of rawRows) {
+        const code = String(punch.Empcode||"").trim().toUpperCase();
+        const stamp = String(punch.PunchDate||"").trim();
+        const match = stamp.match(/^(\\d{2})\\/(\\d{2})\\/(\\d{4}) (\\d{2}):(\\d{2}):(\\d{2})$/);
+        if (!code || !match || EXCLUDED_EMPLOYEE_CODES.has(code)) continue;
+        if (match[3]+"-"+match[2]+"-"+match[1] !== date) continue;
+        if (!punchesByEmployee.has(code)) punchesByEmployee.set(code, []);
+        punchesByEmployee.get(code).push({stamp,time:match[4]+":"+match[5]});
+      }
+      for (const [code,punches] of punchesByEmployee) {
+        punches.sort((a,b)=>a.stamp.localeCompare(b.stamp));
+        const index = providerRows.findIndex(x=>String(x.Empcode||"").trim().toUpperCase()===code);
+        const existing = index>=0 ? providerRows[index] : null;
+        const first=punches[0], last=punches[punches.length-1];
+        const merged = {
+          ...(existing||{}), Empcode:code,
+          INTime:first.time,
+          OUTTime:punches.length>1 ? last.time : (existing?.OUTTime||"--:--"),
+          Status:"P"
+        };
+        if(index>=0) providerRows[index]=merged; else providerRows.push(merged);
+      }
       const known = new Set(providerRows.filter(hasUsablePunch).map(x=>String(x.Empcode||"").trim().toUpperCase()));
       const missingCodes = [...new Set(rawRows.map(x=>String(x.Empcode||"").trim()).filter(Boolean))]
         .filter(code=>!EXCLUDED_EMPLOYEE_CODES.has(code.toUpperCase())&&!known.has(code.toUpperCase()));
