@@ -115,6 +115,40 @@ module.exports = async function handler(req, res) {
           providerRows.push(row); known.add(code); recoveredFromRawPunches++;
         }
       }
+      // If the daily summary endpoint still omits a valid IN/OUT pair, preserve
+      // the actual raw machine punch as a pending IN instead of treating the
+      // employee as absent. The OUT punch and WorkTime remain pending until
+      // E-Timeoffice supplies them; raw timestamps are never used to invent OT.
+      const rawByCode = new Map();
+      for (const punch of rawRows) {
+        const code=String(punch.Empcode||"").trim().toUpperCase();
+        const stamp=String(punch.PunchDate||"").trim();
+        const match=stamp.match(/^(\\d{2})\\/(\\d{2})\\/(\\d{4}) (\\d{2}):(\\d{2}):(\\d{2})$/);
+        if(!code||!match) continue;
+        const iso=match[3]+"-"+match[2]+"-"+match[1];
+        if(iso!==date) continue;
+        const time=match[4]+":"+match[5];
+        if(!rawByCode.has(code)) rawByCode.set(code,[]);
+        rawByCode.get(code).push({time,stamp,record:punch});
+      }
+      for(const [code,punches] of rawByCode) {
+        if(known.has(code)||EXCLUDED_EMPLOYEE_CODES.has(code)) continue;
+        punches.sort((a,b)=>a.stamp.localeCompare(b.stamp));
+        const first=punches[0];
+        providerRows.push({
+          Empcode:code,
+          Name:first.record.Name||"",
+          INTime:first.time,
+          OUTTime:"--:--",
+          WorkTime:"00:00",
+          OverTime:"00:00",
+          Status:"P",
+          Remark:"IN recovered from raw device punch; awaiting daily summary/OUT punch.",
+          RawPunchRecord:first.record
+        });
+        known.add(code);
+        recoveredFromRawPunches++;
+      }
     } catch(error) {
       rawPunchFallbackWarning=error?.message||"Raw punch fallback unavailable.";
       console.error("E-Timeoffice scheduled raw punch fallback failed:",rawPunchFallbackWarning);
