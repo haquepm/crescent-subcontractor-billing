@@ -70,6 +70,30 @@ export default async function handler(req, res) {
       const rawError=rawProvider?.Error||rawProvider?.error||rawProvider?.Message||rawProvider?.message;
       if(rawError&&!rawRows.length) throw new Error(String(rawError));
       rawPunchRecords=rawRows.length;
+      // Preserve raw machine IN punches when the daily summary incorrectly reports Absent.
+      // This is shared by the manual Refresh button and the scheduled importer.
+      const rawByCode=new Map();
+      for(const punch of rawRows){
+        const code=String(punch.Empcode||"").trim().toUpperCase();
+        const stamp=String(punch.PunchDate||"").trim();
+        const match=stamp.match(/^(\\d{2})\\/(\\d{2})\\/(\\d{4}) (\\d{2}):(\\d{2}):(\\d{2})$/);
+        if(!code||!match||code==="0001")continue;
+        if(match[3]+"-"+match[2]+"-"+match[1]!==date)continue;
+        if(!rawByCode.has(code))rawByCode.set(code,[]);
+        rawByCode.get(code).push({stamp,time:match[4]+":"+match[5],record:punch});
+      }
+      for(const [code,punches] of rawByCode){
+        const existingIndex=rows.findIndex(p=>String(p.Empcode||"").trim().toUpperCase()===code);
+        const existingRow=existingIndex>=0?rows[existingIndex]:null;
+        const usable=v=>v!=null&&!["","--:--","00:00"].includes(String(v).trim());
+        if(existingRow&&usable(existingRow.INTime))continue;
+        punches.sort((a,b)=>a.stamp.localeCompare(b.stamp));
+        const first=punches[0];
+        const recoveredRow={Empcode:code,Name:first.record.Name||existingRow?.Name||"",INTime:first.time,OUTTime:"--:--",WorkTime:"00:00",OverTime:"00:00",Status:"P",Remark:"IN recovered from raw device punch; awaiting OUT punch.",RawPunchRecord:first.record};
+        if(existingIndex>=0)rows.splice(existingIndex,1);
+        rows.push(recoveredRow);
+        recoveredFromRawPunches++;
+      }
       const hasUsablePunch=p=>[p?.INTime,p?.OUTTime].some(v=>v!=null&&!["","--:--","00:00"].includes(String(v).trim()));
       const dailyCodes=new Set(rows.filter(hasUsablePunch).map(x=>String(x.Empcode||"").trim().toUpperCase()).filter(Boolean));
       const missingCodes=[...new Set(rawRows.map(x=>String(x.Empcode||"").trim()).filter(Boolean))]
