@@ -172,7 +172,7 @@ module.exports = async function handler(req, res) {
     }
 
     const existingRows = await supabaseGet(
-      "etimeoffice_attendance_imports?select=id,employee_code,import_status&attendance_date=eq." + date,
+      "etimeoffice_attendance_imports?select=id,employee_code,import_status,in_time,out_time,work_time,provider_status,raw_payload&attendance_date=eq." + date,
       dbSecret
     );
     const existingByCode = new Map((existingRows || []).map(x => [String(x.employee_code || "").trim().toUpperCase(), x]));
@@ -182,6 +182,16 @@ module.exports = async function handler(req, res) {
       if (prior && ["reviewed", "ignored"].includes(prior.import_status)) {
         protectedRows++;
         continue;
+      }
+      // Never downgrade a previously observed IN punch to Absent merely because
+      // the provider's daily summary endpoint temporarily returns an empty row.
+      const usableTime = value => value != null && !["", "--:--", "00:00"].includes(String(value).trim());
+      if (prior && usableTime(prior.in_time) && !usableTime(item.in_time)) {
+        item.in_time = prior.in_time;
+        item.provider_status = "P";
+        item.raw_payload = { ...(item.raw_payload || {}), INTime: prior.in_time, Status: "P", OUTTime: usableTime(prior.out_time) ? prior.out_time : "--:--" };
+        item.out_time = usableTime(prior.out_time) ? prior.out_time : "--:--";
+        item.work_time = usableTime(prior.work_time) ? prior.work_time : "00:00";
       }
       if (prior) {
         const update = await fetch(SUPABASE_URL + "/rest/v1/etimeoffice_attendance_imports?id=eq." + encodeURIComponent(prior.id) + "&import_status=in.(pending_review,unmatched_employee,missing_project,duplicate_conflict)", {
