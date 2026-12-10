@@ -123,7 +123,7 @@ module.exports = async function handler(req, res) {
       for (const punch of rawRows) {
         const code=String(punch.Empcode||"").trim().toUpperCase();
         const stamp=String(punch.PunchDate||"").trim();
-        const match=stamp.match(/^(\\d{2})\\/(\\d{2})\\/(\\d{4}) (\\d{2}):(\\d{2}):(\\d{2})$/);
+        const match=stamp.match(/^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2}):(\d{2})$/);
         if(!code||!match) continue;
         const iso=match[3]+"-"+match[2]+"-"+match[1];
         if(iso!==date) continue;
