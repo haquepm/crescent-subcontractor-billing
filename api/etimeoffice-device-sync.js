@@ -167,6 +167,20 @@ export default async function handler(req, res) {
       };
     }
 
+    // Derive punch duration from first IN to latest OUT. Do not trust an
+    // inconsistent E-Timeoffice WorkTime value when it conflicts with punches.
+    const clockMinutes=value=>{const m=String(value||"").match(/^([0-9]{1,2}):([0-9]{2})/);if(!m)return null;const h=Number(m[1]),n=Number(m[2]);return h<=23&&n<=59?h*60+n:null;};
+    const formatClock=mins=>String(Math.floor(mins/60)).padStart(2,"0")+":"+String(mins%60).padStart(2,"0");
+    for(const row of rows){
+      const start=clockMinutes(row.INTime),end=clockMinutes(row.OUTTime);
+      if(start===null||end===null||String(row.OUTTime||"").trim()==="--:--")continue;
+      const elapsed=end>start?end-start:end+1440-start;
+      if(elapsed<=0||elapsed>1440)continue;
+      row.WorkTime=formatClock(elapsed);
+      row.OverTime=formatClock(Math.max(0,elapsed-570));
+      row.Remark=(row.Remark?String(row.Remark)+" | ":"")+"Duration calculated from first IN to latest OUT punch.";
+    }
+
     const [employees,assignments,existing]=await Promise.all([
       requestJson(SUPABASE_URL+"/rest/v1/regular_employees?select=id,employee_code,employee_name,is_active&is_active=eq.true",{headers:access.headers}),
       requestJson(SUPABASE_URL+"/rest/v1/regular_employee_project_assignments?select=employee_id,project_id,effective_from,effective_to,is_active&is_active=eq.true&and=(or(effective_from.is.null,effective_from.lte."+date+"),or(effective_to.is.null,effective_to.gte."+date+"))",{headers:access.headers}),
@@ -237,6 +251,15 @@ export default async function handler(req, res) {
           : payload;
         const update=await requestJson(SUPABASE_URL+"/rest/v1/etimeoffice_attendance_imports?id=eq."+encodeURIComponent(prior.id)+"&import_status=in."+allowedStatuses,{method:"PATCH",headers:{...access.headers,"Content-Type":"application/json",Prefer:"return=minimal"},body:JSON.stringify(patchPayload)});
         refreshed++;
+        if(prior.import_status==="reviewed"&&date===today&&employee?.id&&assignment?.project_id){
+          const start=clockMinutes(punch.INTime),end=clockMinutes(punch.OUTTime);
+          if(start!==null&&end!==null&&String(punch.OUTTime||"").trim()!=="--:--"){
+            const elapsed=end>start?end-start:end+1440-start;
+            const hours=Math.round(Math.max(0,elapsed-570)/60*100)/100;
+            const attendanceType=elapsed>285?"full_day":"half_day";
+            await requestJson(SUPABASE_URL+"/rest/v1/regular_employee_attendance?employee_id=eq."+employee.id+"&project_id=eq."+assignment.project_id+"&attendance_date=eq."+date,{method:"PATCH",headers:{...access.headers,"Content-Type":"application/json",Prefer:"return=minimal"},body:JSON.stringify({attendance_type:attendanceType,overtime_hours:hours,remarks:"E-Timeoffice refreshed: IN "+punch.INTime+", OUT "+punch.OUTTime+", punch duration "+formatClock(elapsed)+". Full day after 04:45; OT only after 09:30."})});
+          }
+        }
       } else {
         await requestJson(SUPABASE_URL+"/rest/v1/etimeoffice_attendance_imports",{method:"POST",headers:{...access.headers,"Content-Type":"application/json",Prefer:"return=minimal"},body:JSON.stringify(payload)});
         inserted++;
