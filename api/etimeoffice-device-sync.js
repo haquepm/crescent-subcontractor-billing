@@ -1,4 +1,4 @@
-// HR-triggered E-Timeoffice device sync. Imports punches into staging only; attendance and payroll are not changed.
+// HR-triggered E-Timeoffice device sync. Refreshes staging and reconciles same-day system-created attendance.
 const SUPABASE_URL = "https://iqltunrvlosxdxucibef.supabase.co";
 const PUBLIC_KEY = "sb_publishable_F6gwvkXDVWv7baPVOcOMmQ_iuB1iNwT";
 const EXCLUDED = new Set(["0001"]);
@@ -223,6 +223,16 @@ export default async function handler(req, res) {
           rows.push(recovered);currentCodes.add(code);recoveredByIndividualLookup++;
         }
       }
+    }
+    // Recalculate after individual employee lookups as well, so a
+    // recovered daily-summary row cannot reintroduce a bad provider WorkTime.
+    for(const row of rows){
+      const start=clockMinutes(row.INTime),end=clockMinutes(row.OUTTime);
+      if(start===null||end===null||String(row.OUTTime||"").trim()==="--:--")continue;
+      const elapsed=end>start?end-start:end+1440-start;
+      if(elapsed<=0||elapsed>1440)continue;
+      row.WorkTime=formatClock(elapsed);
+      row.OverTime=formatClock(Math.max(0,elapsed-570));
     }
     const byEmployee=new Map();for(const a of assignments){if(!byEmployee.has(a.employee_id))byEmployee.set(a.employee_id,[]);byEmployee.get(a.employee_id).push(a);}
     const existingByCode=new Map((existing||[]).map(x=>[String(x.employee_code).trim().toUpperCase(),x]));
