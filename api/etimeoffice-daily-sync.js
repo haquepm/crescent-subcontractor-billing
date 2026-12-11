@@ -196,6 +196,22 @@ module.exports = async function handler(req, res) {
       assignmentsByEmployee.get(assignment.employee_id).push(assignment);
     }
 
+    // Use the first IN and latest OUT punch span consistently. E-Timeoffice
+    // can report an implausibly short WorkTime when multiple punches occur.
+    // Full day is >04:45; OT is only the portion beyond 09:30.
+    const clockMinutes = value => {
+      const m=String(value||"").match(/^([0-9]{1,2}):([0-9]{2})/);
+      if(!m)return null;
+      const h=Number(m[1]),n=Number(m[2]);
+      return h<=23&&n<=59?h*60+n:null;
+    };
+    const formatClock = mins => String(Math.floor(mins/60)).padStart(2,"0")+":"+String(mins%60).padStart(2,"0");
+    const punchDuration = row => {
+      const start=clockMinutes(row?.INTime),end=clockMinutes(row?.OUTTime);
+      if(start===null||end===null||String(row?.OUTTime||"").trim()==="--:--")return null;
+      const elapsed=end>start?end-start:end+1440-start;
+      return elapsed>0&&elapsed<=1440?elapsed:null;
+    };
     const staged = [];
     let excludedAdministrators = 0;
     for (const row of providerRows) {
@@ -221,8 +237,8 @@ module.exports = async function handler(req, res) {
         project_id: assignment?.project_id || null,
         in_time: safeText(row.INTime),
         out_time: safeText(row.OUTTime),
-        work_time: safeText(row.WorkTime),
-        overtime: safeText(row.OverTime),
+        work_time: punchDuration(row)!==null ? formatClock(punchDuration(row)) : safeText(row.WorkTime),
+        overtime: punchDuration(row)!==null ? formatClock(Math.max(0,punchDuration(row)-570)) : safeText(row.OverTime),
         provider_status: safeText(row.Status),
         provider_remark: safeText(row.Remark),
         raw_payload: row,
@@ -350,12 +366,13 @@ module.exports = async function handler(req, res) {
       const names=mappedActivity(employee?.nature_of_work);
       const activityCandidates=names?activityRows.filter(x=>x.project_id===item.project_id&&names.includes(normalize(x.activity_name))):[];
       const selectedActivity=activityCandidates.length===1?activityCandidates[0]:null;
-      const overtimeHours=workedMinutes===null?0:Math.round(Math.max(0,workedMinutes-570)/60*100)/100;
-      const attendanceType=workedMinutes>285?"full_day":"half_day";
+      const effectiveMinutes=punchDuration({INTime:item.in_time,OUTTime:item.out_time})??workedMinutes;
+      const overtimeHours=Math.round(Math.max(0,effectiveMinutes-570)/60*100)/100;
+      const attendanceType=effectiveMinutes>285?"full_day":"half_day";
       const payload={
         employee_id:item.employee_id,project_id:item.project_id,attendance_date:date,
         attendance_type:attendanceType,overtime_hours:overtimeHours,sunday_extra:0,other_amount:0,
-        remarks:"E-Timeoffice automatic sync: IN "+item.in_time+", OUT "+item.out_time+", Work time "+(item.work_time||"—")+". Full-day attendance requires more than 04:45 completed E-Timeoffice WorkTime; otherwise half-day. OT only after 09:30 completed E-Timeoffice WorkTime; provider WorkTime is authoritative.",
+        remarks:"E-Timeoffice automatic sync: IN "+item.in_time+", OUT "+item.out_time+", punch duration "+(item.work_time||"—")+". Full-day attendance requires more than 04:45 between first IN and latest OUT; OT only after 09:30.",
         created_by:systemActorId,activity_code_id:selectedActivity?.id||null
       };
       const write=await fetch(SUPABASE_URL+"/rest/v1/regular_employee_attendance",{
