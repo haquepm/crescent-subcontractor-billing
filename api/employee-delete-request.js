@@ -47,7 +47,7 @@ export default async function handler(req,res){
     if(!a.admin)return res.status(403).json({error:"Only a System Admin can approve or reject deletion requests."});
     const id=String(req.body?.id||""),decision=String(req.body?.decision||""),note=String(req.body?.note||"").trim().slice(0,1000)||null;
     if(!/^[0-9a-f-]{36}$/i.test(id)||!["approved","rejected"].includes(decision))return res.status(400).json({error:"Invalid approval decision."});
-    const found=await call(base+"?select=id,employee_id,status& id=eq."+id,{headers:a.headers});
+    const found=await call(base+"?select=id,employee_id,status&id=eq."+id,{headers:a.headers});
     const request=found?.[0];if(!request)return res.status(404).json({error:"Deletion request not found."});
     if(request.status!=="pending")return res.status(409).json({error:"This request has already been processed."});
     if(decision==="approved"){
