@@ -21,11 +21,12 @@ async function authorize(req) {
   const secret = process.env.SUPABASE_SECRET_KEY;
   if (!secret) throw new Error("Server database key is not configured.");
   const headers = { apikey: secret, Authorization: "Bearer " + secret, Accept: "application/json" };
-  const [hr, profiles] = await Promise.all([
+  const [hr, reviewers, profiles] = await Promise.all([
     requestJson(SUPABASE_URL + "/rest/v1/regular_employee_hr_users?select=user_id&user_id=eq." + encodeURIComponent(user.id) + "&is_active=eq.true", { headers }),
+    requestJson(SUPABASE_URL + "/rest/v1/regular_employee_etimeoffice_review_users?select=user_id&user_id=eq." + encodeURIComponent(user.id) + "&is_active=eq.true", { headers }),
     requestJson(SUPABASE_URL + "/rest/v1/user_profiles?select=is_admin,is_active&user_id=eq." + encodeURIComponent(user.id), { headers })
   ]);
-  if (!(hr || []).length && !(profiles || []).some(p => p.is_admin === true && p.is_active === true)) return null;
+  if (!(hr || []).length && !(reviewers || []).length && !(profiles || []).some(p => p.is_admin === true && p.is_active === true)) return null;
   return { user, secret, headers };
 }
 function validDate(value) {
