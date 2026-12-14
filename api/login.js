@@ -26,7 +26,9 @@ export default async function handler(req, res) {
     const base = supabaseUrl.replace(/\/$/, '');
     const profileUrl = new URL('/rest/v1/user_profiles', base);
     profileUrl.searchParams.set('select', 'user_id,is_active,username');
-    profileUrl.searchParams.set('username', `eq.${username}`);
+    // Username input is normalized to lowercase; use case-insensitive exact matching
+    // because existing profile usernames may retain mixed-case values (e.g. Boney).
+    profileUrl.searchParams.set('username', `ilike.${username}`);
     profileUrl.searchParams.set('limit', '1');
     const profileResponse = await fetch(profileUrl, {
       headers: { apikey: secretKey, Authorization: `Bearer ${secretKey}` }
