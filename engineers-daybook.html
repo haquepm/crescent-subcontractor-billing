@@ -9,7 +9,7 @@
 <div class="modal" id="modal"><div class="dialog"><div class="heading"><h2 id="modalTitle">Daybook</h2><button class="btn" onclick="closeModal()">✕</button></div><div id="modalBody"></div></div></div>
 <script>
 const URL='https://iqltunrvlosxdxucibef.supabase.co',KEY='sb_publishable_F6gwvkXDVWv7baPVOcOMmQ_iuB1iNwT',db=supabase.createClient(URL,KEY);
-let user=null,isAdmin=false,projectIds=[],projects=[],employees=[],subs=[],boq=[],projectBoq=[],entries=[],activeTab='entries';
+let user=null,isAdmin=false,projectIds=[],projects=[],employees=[],subs=[],boq=[],projectBoq=[],entries=[],daybookAttendance=[],activeTab='entries';
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function say(t,type='success'){const e=$('message');e.textContent=t;e.className='message show '+type;setTimeout(()=>e.classList.remove('show'),5000)}
 function openModal(t,h){$('modalTitle').textContent=t;$('modalBody').innerHTML=h;$('modal').classList.add('open')}function closeModal(){$('modal').classList.remove('open')}
