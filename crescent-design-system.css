@@ -141,3 +141,66 @@ body:has(>.wrap) .stats>.stat{min-height:130px}
  body:has(>.wrap) .wrap{padding:12px!important}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;scroll-behavior:auto!important}}
+
+
+/* Restore the original left-hand sidebar navigation across portal modules */
+#app{
+ display:grid!important;
+ grid-template-columns:220px minmax(0,1fr)!important;
+ grid-template-rows:1fr!important;
+}
+#app>.side{
+ grid-column:1!important;grid-row:1!important;
+ display:flex!important;flex-direction:column!important;align-items:stretch!important;
+ gap:0!important;padding:22px 12px!important;
+ min-height:100vh!important;overflow-y:auto!important;
+ border-right:1px solid var(--cr-line)!important;border-bottom:0!important;
+}
+#app>.side .logo{margin:0 0 24px!important;flex:none!important}
+#app>.side .nav{
+ display:grid!important;grid-auto-flow:row!important;grid-template-columns:1fr!important;
+ align-items:stretch!important;gap:5px!important;overflow:visible!important;flex:none!important;
+}
+#app>.side .nav button{
+ display:block!important;width:100%!important;text-align:left!important;
+ white-space:normal!important;border-radius:10px!important;padding:12px 14px!important;
+}
+#app>.main{grid-column:2!important;grid-row:1!important;min-width:0!important}
+.shell>.layout{
+ display:grid!important;grid-template-columns:230px minmax(0,1fr)!important;
+ grid-template-rows:1fr!important;min-height:calc(100vh - 76px)!important;
+}
+.shell .side,.layout>.side{
+ display:block!important;align-self:stretch!important;overflow-y:auto!important;
+ padding:20px 12px!important;border-right:1px solid var(--cr-line)!important;
+ border-bottom:0!important;
+}
+.shell .side .nav,.layout>.side .nav{
+ display:grid!important;grid-auto-flow:row!important;grid-template-columns:1fr!important;
+ gap:5px!important;overflow:visible!important;
+}
+.shell .side .nav button,.layout>.side .nav button,
+.layout>.side a,.layout>.side button{
+ display:block!important;width:100%!important;text-align:left!important;
+ white-space:normal!important;border-radius:10px!important;padding:12px 14px!important;
+}
+.shell main{min-width:0!important}
+@media(max-width:900px){
+ #app{grid-template-columns:190px minmax(0,1fr)!important}
+ #app>.side{flex-direction:column!important;align-items:stretch!important;flex-wrap:nowrap!important}
+ #app>.side .nav{flex-basis:auto!important}
+ .shell>.layout,.layout{grid-template-columns:190px minmax(0,1fr)!important}
+ .shell .side,.layout>.side{display:block!important;overflow-y:auto!important}
+ .shell .side .nav,.layout>.side .nav{display:grid!important;overflow:visible!important}
+}
+@media(max-width:600px){
+ #app{grid-template-columns:1fr!important;grid-template-rows:auto 1fr!important}
+ #app>.side{grid-column:1!important;grid-row:1!important;min-height:0!important}
+ #app>.side .nav{display:flex!important;overflow-x:auto!important}
+ #app>.side .nav button{width:auto!important;white-space:nowrap!important}
+ #app>.main{grid-column:1!important;grid-row:2!important}
+ .shell>.layout,.layout{grid-template-columns:1fr!important}
+ .shell .side,.layout>.side{display:block!important;min-height:0!important}
+ .shell .side .nav,.layout>.side .nav{display:flex!important;overflow-x:auto!important}
+ .shell .side .nav button,.layout>.side a,.layout>.side button{width:auto!important;white-space:nowrap!important}
+}
