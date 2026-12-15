@@ -395,10 +395,16 @@ function renderAttendance(restore={}){
  const form=$('attendanceForm'), project=form.elements.project_id, date=form.elements.attendance_date, category=form.elements.muster_category;
  if(restore.projectId)project.value=restore.projectId;
  if(restore.musterCategory)category.value=restore.musterCategory;
- function grid(){
-  const es=activeEmployeesForProject(project.value,date.value).filter(e=>(e.muster_category||'labour')===category.value);
-  const isSunday=new Date(date.value+'T12:00:00').getDay()===0;
-  const projectCodes=codes.filter(c=>c.project_id===project.value&&c.is_active).sort((a,b)=>a.activity_code.localeCompare(b.activity_code,undefined,{numeric:true}));
+ async function grid(){
+  const pid=project.value,dt=date.value;
+  const es=activeEmployeesForProject(pid,dt).filter(e=>(e.muster_category||'labour')===category.value);
+  const isSunday=new Date(dt+'T12:00:00').getDay()===0;
+  const projectCodes=codes.filter(c=>c.project_id===pid&&c.is_active).sort((a,b)=>a.activity_code.localeCompare(b.activity_code,undefined,{numeric:true}));
+  // Load this exact project/date directly. The global attendance cache is capped at 1,500
+  // rows and can omit older dates, which made saved attendance appear blank after refresh.
+  const {data:dayRows,error:dayError}=await db.from('regular_employee_attendance').select('*').eq('project_id',pid).eq('attendance_date',dt);
+  if(dayError){$('attendanceGrid').innerHTML='<div class="message show error">Could not refresh attendance: '+esc(dayError.message)+'</div>';return;}
+  attendance=attendance.filter(a=>!(a.project_id===pid&&a.attendance_date===dt)).concat(dayRows||[]);
   const datalistId='attendanceActivityCodes';
   const datalist='<datalist id="'+datalistId+'">'+projectCodes.map(c=>'<option value="'+esc(c.activity_code+' - '+c.activity_name)+'"></option>').join('')+'</datalist>';
   const rows=es.map(e=>{
