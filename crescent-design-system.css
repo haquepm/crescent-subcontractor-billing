@@ -204,3 +204,98 @@ body:has(>.wrap) .stats>.stat{min-height:130px}
  .shell .side .nav,.layout>.side .nav{display:flex!important;overflow-x:auto!important}
  .shell .side .nav button,.layout>.side a,.layout>.side button{width:auto!important;white-space:nowrap!important}
 }
+
+
+/* Correct application shell hierarchy: header spans full width; sidebar belongs inside .layout */
+#app.shell{
+ display:block!important;
+ width:100%!important;
+ min-height:100vh!important;
+}
+#app.shell>.top{
+ display:flex!important;
+ width:100%!important;
+ min-height:76px!important;
+ grid-column:auto!important;
+ grid-row:auto!important;
+}
+#app.shell>.layout{
+ display:grid!important;
+ grid-template-columns:250px minmax(0,1fr)!important;
+ grid-template-rows:minmax(0,1fr)!important;
+ width:100%!important;
+ min-height:calc(100vh - 76px)!important;
+ align-items:stretch!important;
+}
+#app.shell>.layout>.side{
+ grid-column:1!important;
+ grid-row:1!important;
+ display:block!important;
+ width:250px!important;
+ min-width:0!important;
+ min-height:calc(100vh - 76px)!important;
+ padding:22px 12px!important;
+ overflow-y:auto!important;
+ overflow-x:hidden!important;
+ border-right:1px solid var(--cr-line)!important;
+ border-bottom:0!important;
+ box-shadow:none!important;
+}
+#app.shell>.layout>.side>.nav{
+ display:flex!important;
+ flex-direction:column!important;
+ align-items:stretch!important;
+ gap:5px!important;
+ width:100%!important;
+ overflow:visible!important;
+}
+#app.shell>.layout>.side>.nav>button{
+ display:block!important;
+ width:100%!important;
+ min-height:44px!important;
+ margin:0!important;
+ padding:12px 14px!important;
+ text-align:left!important;
+ white-space:normal!important;
+ border-radius:10px!important;
+}
+#app.shell>.layout>main{
+ grid-column:2!important;
+ grid-row:1!important;
+ display:block!important;
+ width:100%!important;
+ min-width:0!important;
+ padding:26px clamp(18px,2.8vw,42px)!important;
+}
+@media(max-width:800px){
+ #app.shell>.layout{
+  grid-template-columns:210px minmax(0,1fr)!important;
+ }
+ #app.shell>.layout>.side{
+  width:210px!important;
+  min-height:calc(100vh - 70px)!important;
+ }
+}
+@media(max-width:600px){
+ #app.shell>.top{position:relative!important;flex-wrap:wrap!important}
+ #app.shell>.layout{
+  grid-template-columns:1fr!important;
+  grid-template-rows:auto 1fr!important;
+ }
+ #app.shell>.layout>.side{
+  grid-column:1!important;grid-row:1!important;
+  width:100%!important;min-height:0!important;
+  padding:8px 12px!important;overflow-x:auto!important;overflow-y:hidden!important;
+  border-right:0!important;border-bottom:1px solid var(--cr-line)!important;
+ }
+ #app.shell>.layout>.side>.nav{
+  flex-direction:row!important;overflow-x:auto!important;
+  width:max-content!important;min-width:100%!important;
+ }
+ #app.shell>.layout>.side>.nav>button{
+  width:auto!important;white-space:nowrap!important;
+ }
+ #app.shell>.layout>main{
+  grid-column:1!important;grid-row:2!important;padding:16px!important;
+ }
+}
