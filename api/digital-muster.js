@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-const base = () => (process.env.SUPABASE_URL || '').replace(/\\/$/, '');
+const base = () => { const s = process.env.SUPABASE_URL || ''; return s.endsWith('/') ? s.slice(0, -1) : s; };
 const key = () => process.env.SUPABASE_SECRET_KEY;
 async function rest(path, options = {}) {
   const response = await fetch(base() + '/rest/v1/' + path, { ...options, headers: { apikey: key(), Authorization: 'Bearer ' + key(), 'Content-Type': 'application/json', ...(options.headers || {}) } });
@@ -19,7 +19,7 @@ export default async function handler(req, res) {
     if (!access?.length) return res.status(404).json({ error: 'Muster card link is invalid or expired.' });
     const employeeId = access[0].employee_id;
     const month = String(req.query?.month || new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7));
-    if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(month)) return res.status(400).json({ error: 'Invalid month.' });
+    if (month.length !== 7 || month[4] !== '-' || Number(month.slice(0,4)) < 2000 || Number(month.slice(0,4)) > 2100 || Number(month.slice(5,7)) < 1 || Number(month.slice(5,7)) > 12) return res.status(400).json({ error: 'Invalid month.' });
     const from = month + '-01'; const toDate = new Date(Date.UTC(Number(month.slice(0,4)), Number(month.slice(5,7)), 0)).toISOString().slice(0,10);
     const results = await Promise.all([
       rest('regular_employees?select=id,employee_code,employee_name,nature_of_work,muster_category,mobile_number&id=eq.' + employeeId),
