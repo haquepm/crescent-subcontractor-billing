@@ -327,7 +327,7 @@ function downloadSiteWiseEmployeeList(){
   lines.push([i+1,e.employee_code,e.employee_name,e.employment_type==='subcontractor'?'Subcontractor Labour':'Regular Employee',sub,e.nature_of_work,({labour:'Labour Muster',union:'Union Muster',welder:'Welder Muster'}[e.muster_category||'labour']),a?projectName(a.project_id):'Not assigned',e.mobile_number,e.joining_date,w?.wage_per_day??'',e.is_active?'Active':'Inactive'].map(csvCell).join(','));
  });
  const siteName=siteId==='__unassigned__'?'Not_Assigned':(projectName(siteId)||'Site').replace(/[^a-z0-9]+/gi,'_');
- const blob=new Blob(['\\uFEFF'+lines.join('\\r\\n')],{type:'text/csv;charset=utf-8;'}),url=URL.createObjectURL(blob),link=document.createElement('a');
+ const blob=new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8;'}),url=URL.createObjectURL(blob),link=document.createElement('a');
  link.href=url;link.download='Crescent_Employee_List_'+siteName+'_'+new Date().toISOString().slice(0,10)+'.csv';document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
  msg('Downloaded '+rows.length+' employee record(s) for '+(siteId==='__unassigned__'?'Not assigned':projectName(siteId))+'.','success');
 }
