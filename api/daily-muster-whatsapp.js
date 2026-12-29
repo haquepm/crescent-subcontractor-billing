@@ -13,6 +13,7 @@ async function tokenFor(employeeId,origin){const rows=await rest('regular_employ
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');if(req.method!=='GET')return res.status(405).json({error:'Method not allowed.'});
  const cronSecret=process.env.CRON_SECRET;if(!cronSecret||req.headers.authorization!=='Bearer '+cronSecret)return res.status(401).json({error:'Unauthorized.'});
+ if(process.env.DIGITAL_MUSTER_WHATSAPP_ENABLED!=='true')return res.status(200).json({enabled:false,message:'Daily digital muster WhatsApp is paused until OpenWA settings are configured.'});
  const required=['SUPABASE_URL','SUPABASE_SECRET_KEY','OPENWA_BASE_URL','OPENWA_API_KEY','OPENWA_SESSION_ID','APP_BASE_URL','MUSTER_TOKEN_ENCRYPTION_SECRET'];if(required.some(k=>!process.env[k]))return res.status(500).json({error:'Daily muster notification environment is incomplete.'});
  const rawOrigin=process.env.APP_BASE_URL,rawOpenwa=process.env.OPENWA_BASE_URL,origin=rawOrigin.endsWith('/')?rawOrigin.slice(0,-1):rawOrigin,openwa=rawOpenwa.endsWith('/')?rawOpenwa.slice(0,-1):rawOpenwa,date=yesterdayIST();
  try{
