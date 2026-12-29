@@ -18,6 +18,13 @@ export default async function handler(req, res) {
       const accessMap = {}; for (const a of access || []) { try { const raw = decrypt(a); accessMap[a.employee_id] = { created_at: a.created_at, last_accessed_at: a.last_accessed_at, url: raw ? origin + '/digital-muster.html?token=' + raw : null }; } catch {} }
       return res.status(200).json({ employees: (employees || []).map(e => ({ ...e, digital_muster: accessMap[e.id] || null })) });
     }
+    if (req.body?.action === 'update_mobile') {
+      const employeeId = String(req.body?.employee_id || '');
+      const mobile = String(req.body?.mobile_number || '').trim();
+      if (!/^[0-9+()\\s-]{10,20}$/.test(mobile)) return res.status(400).json({ error: 'Enter a valid WhatsApp mobile number.' });
+      const updated = await rest('regular_employees?id=eq.' + employeeId, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ mobile_number: mobile }) });
+      return res.status(200).json({ employee: updated?.[0] || null });
+    }
     const employeeId = String(req.body?.employee_id || ''); if (!/^[0-9a-f-]{36}$/i.test(employeeId)) return res.status(400).json({ error: 'Select a valid employee.' });
     const employee = await rest('regular_employees?select=id,employee_name,mobile_number&id=eq.' + employeeId + '&limit=1'); if (!employee?.length) return res.status(404).json({ error: 'Employee not found.' });
     const raw = randomBytes(32).toString('base64url'); const hash = createHash('sha256').update(raw).digest('hex'); const encrypted = encrypt(raw);
