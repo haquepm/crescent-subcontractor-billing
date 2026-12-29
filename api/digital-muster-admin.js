@@ -21,8 +21,8 @@ export default async function handler(req, res) {
     if (req.body?.action === 'update_mobile') {
       const employeeId = String(req.body?.employee_id || '');
       const mobile = String(req.body?.mobile_number || '').trim();
-      if (!/^[0-9+() -]{10,20}$/.test(mobile) || mobile.replace(/[^0-9]/g, '').length < 10) return res.status(400).json({ error: 'Enter a valid WhatsApp mobile number.' });
-      const updated = await rest('regular_employees?id=eq.' + employeeId, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ mobile_number: mobile }) });
+      if (mobile && (!/^[0-9+() -]{10,20}$/.test(mobile) || mobile.replace(/[^0-9]/g, '').length < 10)) return res.status(400).json({ error: 'Enter a valid WhatsApp mobile number.' });
+      const updated = await rest('regular_employees?id=eq.' + employeeId, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ mobile_number: mobile || null }) });
       return res.status(200).json({ employee: updated?.[0] || null });
     }
     const employeeId = String(req.body?.employee_id || ''); if (!/^[0-9a-f-]{36}$/i.test(employeeId)) return res.status(400).json({ error: 'Select a valid employee.' });
