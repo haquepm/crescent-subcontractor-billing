@@ -367,7 +367,11 @@ module.exports = async function handler(req, res) {
       const activityCandidates=names?activityRows.filter(x=>x.project_id===item.project_id&&names.includes(normalize(x.activity_name))):[];
       const selectedActivity=activityCandidates.length===1?activityCandidates[0]:null;
       const effectiveMinutes=punchDuration({INTime:item.in_time,OUTTime:item.out_time})??workedMinutes;
-      const rawOtMinutes=Math.max(0,effectiveMinutes-570);\n      // Regular labour OT is credited only in completed 30-minute blocks.\n      const overtimeHours=String(employee?.muster_category||\"labour\").toLowerCase()==="labour"\n        ? Math.floor(rawOtMinutes/30)*0.5\n        : Math.round(rawOtMinutes/60*100)/100;
+      const rawOtMinutes=Math.max(0,effectiveMinutes-570);
+      // Regular labour OT is credited only in completed 30-minute blocks.
+      const overtimeHours=String(employee?.muster_category||"labour").toLowerCase()==="labour"
+        ? Math.floor(rawOtMinutes/30)*0.5
+        : Math.round(rawOtMinutes/60*100)/100;
       const attendanceType=effectiveMinutes>285?"full_day":"half_day";
       const payload={
         employee_id:item.employee_id,project_id:item.project_id,attendance_date:date,
