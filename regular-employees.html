@@ -234,7 +234,7 @@ async function load(){const [p,e,sc,a,w,c,h,at,ad,mu,ml,ma,ap,py]=await Promise.
  db.from('regular_employee_attendance').select('*').order('attendance_date',{ascending:false}).limit(1500),
  db.from('regular_employee_advances').select('*').order('advance_date',{ascending:false}).limit(1000),
  db.from('regular_employee_musters').select('*').order('period_from',{ascending:false}).limit(500),
- db.from('regular_employee_muster_lines').select('*'),
+ db.from('regular_employee_muster_lines').select('*').order('created_at',{ascending:true}).order('id',{ascending:true}),
  db.from('regular_employee_muster_activity_allocations').select('*'),
  db.from('regular_employee_muster_approvals').select('*').order('acted_at',{ascending:false}),
  db.from('regular_employee_muster_payments').select('*').order('payment_date',{ascending:false})
