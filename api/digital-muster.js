@@ -12,7 +12,7 @@ export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed.' });
   if (!base() || !key()) return res.status(500).json({ error: 'Muster service is not configured.' });
   const token = String(req.query?.token || '');
-  if (!/^[A-Za-z0-9_-]{40,80}$/.test(token)) return res.status(404).json({ error: 'Muster card link is invalid or expired.' });
+  if (token.length < 40 || token.length > 80 || !/^[A-Za-z0-9_-]+$/.test(token)) return res.status(404).json({ error: 'Muster card link is invalid or expired.' });
   try {
     const hash = createHash('sha256').update(token).digest('hex');
     const access = await rest('regular_employee_digital_muster_access?select=id,employee_id&token_hash=eq.' + hash + '&revoked_at=is.null&limit=1');
