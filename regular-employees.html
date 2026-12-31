@@ -875,7 +875,7 @@ async function exportExistingBankTransfer(batchId){
 }
 async function renderBankDetails(){
  $('view').innerHTML=header('Employee Bank Details','Site Engineers can update bank details for employees assigned to their project. HR/Admin can manage all employee bank details.')+
- '<div class="panel"><div class="toolbar"><button class="btn" onclick="downloadBankTemplate()">Download Excel Template</button><button class="btn primary" onclick="$(\'bankBulkFile\').click()">Bulk Update Bank Details</button><input id="bankBulkFile" type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="handleBankBulkFile(this)"></div><div class="notice">Template columns: Employee Code, Account Number, Account Holder Name, Bank Name, IFSC Code, Account Type, Change Reason. Shared accounts can be entered for multiple employees; every employee remains a separate payroll beneficiary.</div><div id="bankUploadPreview"></div></div><div class="tablewrap"><table><thead><tr><th>Employee Code</th><th>Employee</th><th>Project</th><th>Account Number</th><th>Beneficiary Name</th><th>Bank</th><th>IFSC</th><th>Action</th></tr></thead><tbody id="bankRows"><tr><td colspan="8" class="empty">Loading bank details…</td></tr></tbody></table></div>';
+ '<div class="panel"><div class="toolbar"><button class="btn" onclick="downloadBankTemplate()">Download Excel Template</button><button class="btn primary" onclick="$(\'bankBulkFile\').click()">Bulk Update Bank Details</button><input id="bankBulkFile" type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="handleBankBulkFile(this)"></div><div class="notice">Template includes the active employees’ Employee Code and Employee Name. Fill in Account Number, Account Holder Name, Bank Name, IFSC Code, Account Type and Change Reason. Shared accounts can be entered for multiple employees; every employee remains a separate payroll beneficiary.</div><div id="bankUploadPreview"></div></div><div class="tablewrap"><table><thead><tr><th>Employee Code</th><th>Employee</th><th>Project</th><th>Account Number</th><th>Beneficiary Name</th><th>Bank</th><th>IFSC</th><th>Action</th></tr></thead><tbody id="bankRows"><tr><td colspan="8" class="empty">Loading bank details…</td></tr></tbody></table></div>';
  try{
   const [lr,ur,hr,pr]=await Promise.all([
    db.from('regular_employee_bank_account_links').select('employee_id,bank_account_id,is_primary,effective_from,effective_to,regular_employee_bank_accounts(id,account_number,account_holder_name,bank_name,ifsc_code,account_type)').eq('is_primary',true).is('effective_to',null),
@@ -908,8 +908,13 @@ async function saveEmployeeBankDetails(employeeId){
  catch(e){msg(e.message||String(e),'error')}
 }
 function downloadBankTemplate(){
- const data=[['Employee Code','Account Number','Account Holder Name','Bank Name','IFSC Code','Account Type','Change Reason'],['EMP001','123456789012','Sample Employee','Federal Bank','FDRL0001234','personal','Employee requested account update']];
- const ws=XLSX.utils.aoa_to_sheet(data),wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Bank Details');XLSX.writeFile(wb,'Crescent_Employee_Bank_Details_Template.xlsx');
+ const headers=['Employee Code','Employee Name','Account Number','Account Holder Name','Bank Name','IFSC Code','Account Type','Change Reason'];
+ const active=employees.filter(e=>e.is_active!==false).sort((a,b)=>String(a.employee_code||'').localeCompare(String(b.employee_code||''),undefined,{numeric:true,sensitivity:'base'}));
+ const data=[headers,...active.map(e=>[e.employee_code||'',e.employee_name||'','','','','','',''])];
+ const ws=XLSX.utils.aoa_to_sheet(data);
+ ws['!cols']=[{wch:18},{wch:28},{wch:22},{wch:28},{wch:22},{wch:16},{wch:16},{wch:32}];
+ ws['!autofilter']={ref:XLSX.utils.encode_range({s:{r:0,c:0},e:{r:Math.max(0,data.length-1),c:headers.length-1}})};
+ const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Bank Details');XLSX.writeFile(wb,'Crescent_Employee_Bank_Details_Template.xlsx');
 }
 async function handleBankBulkFile(input){
  const preview=$('bankUploadPreview');preview.innerHTML='';
@@ -917,7 +922,7 @@ async function handleBankBulkFile(input){
   const file=input.files?.[0];if(!file)return;
   const wb=XLSX.read(await file.arrayBuffer(),{type:'array'}),rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''});
   if(!rows.length)throw new Error('The uploaded sheet is empty.');
-  const required=['Employee Code','Account Number','Account Holder Name','Bank Name','IFSC Code'];
+  const required=['Employee Code','Employee Name','Account Number','Account Holder Name','Bank Name','IFSC Code'];
   const missing=required.filter(k=>!(k in rows[0]));if(missing.length)throw new Error('Missing columns: '+missing.join(', '));
   const seen=new Set(),prepared=[];
   for(let i=0;i<rows.length;i++){
@@ -926,6 +931,9 @@ async function handleBankBulkFile(input){
    seen.add(key);
    const e=employees.find(x=>String(x.employee_code).trim().toLowerCase()===key);
    if(!e)throw new Error('Row '+(i+2)+': employee code '+code+' was not found.');
+   const sheetName=String(r['Employee Name']||'').trim();
+   if(!sheetName)throw new Error('Row '+(i+2)+': employee name is required.');
+   if(sheetName.toLowerCase()!==String(e.employee_name||'').trim().toLowerCase())throw new Error('Row '+(i+2)+': employee name does not match employee code '+code+'.');
    const account=String(r['Account Number']).trim(),holder=String(r['Account Holder Name']).trim(),ifsc=String(r['IFSC Code']).trim().toUpperCase();
    if(!account||!holder||!ifsc)throw new Error('Row '+(i+2)+': account number, account holder and IFSC are mandatory.');
    if(!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc))throw new Error('Row '+(i+2)+': invalid IFSC format.');
